@@ -1,0 +1,448 @@
+// Tests for the library option API (parse_options, load_profile) and the raw
+// pixel entry point (Engine::run_pixels).
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include <opencv2/opencv.hpp>
+
+#include "quesel_ocr/quesel_ocr.h"
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* expr, int line) {
+    if (!ok) {
+        std::printf("FAIL line %d: %s\n", line, expr);
+        ++failures;
+    }
+}
+#define CHECK(x) check((x), #x, __LINE__)
+
+bool same_points(const std::array<quesel_ocr::Point, 4>& a,
+                 const std::array<quesel_ocr::Point, 4>& b) {
+    for (size_t k = 0; k < a.size(); ++k) {
+        if (a[k].x != b[k].x || a[k].y != b[k].y) return false;
+    }
+    return true;
+}
+
+// run_pixels must give exactly the same lines as run on the same image: same
+// count, text, confidence and geometry.
+bool same_result(const quesel_ocr::ImageResult& a, const quesel_ocr::ImageResult& b) {
+    if (a.width != b.width || a.height != b.height) return false;
+    if (a.lines.size() != b.lines.size()) return false;
+    for (size_t i = 0; i < a.lines.size(); ++i) {
+        const quesel_ocr::TextLine& x = a.lines[i];
+        const quesel_ocr::TextLine& y = b.lines[i];
+        if (x.text != y.text) return false;
+        if (x.confidence != y.confidence) return false;
+        if (x.det_confidence != y.det_confidence) return false;
+        if (!same_points(x.points, y.points)) return false;
+        if (x.words.size() != y.words.size()) return false;
+        for (size_t j = 0; j < x.words.size(); ++j) {
+            if (x.words[j].text != y.words[j].text) return false;
+            if (x.words[j].confidence != y.words[j].confidence) return false;
+            if (!same_points(x.words[j].points, y.words[j].points)) return false;
+        }
+    }
+    return true;
+}
+
+std::string join(const std::vector<std::string>& v) {
+    std::string s;
+    for (const std::string& x : v) {
+        if (!s.empty()) s += '|';
+        s += x;
+    }
+    return s;
+}
+
+void test_parse_options() {
+    quesel_ocr::Options opts;
+    quesel_ocr::TessOptions tess;
+    std::vector<std::string> unknown;
+
+    std::string err = quesel_ocr::parse_options(
+        {"--limit-side", "736", "--fp16", "1", "--threads", "4", "--cascade-rec",
+         "models/v6_small_rec_fg", "--script-cls", "models/script_cls_v2",
+         "--tess-psm", "13", "--tess-height", "48"},
+        &opts, &tess, &unknown);
+    CHECK(err.empty());
+    CHECK(opts.limit_side_len == 736);
+    CHECK(opts.fp16);
+    CHECK(opts.threads == 4);
+    CHECK(opts.cascade_rec_dir == "models/v6_small_rec_fg");
+    CHECK(opts.script_cls_dir == "models/script_cls_v2");
+    CHECK(tess.psm == 13);
+    CHECK(tess.height == 48);
+    CHECK(unknown.empty());
+
+    // --rec-omp-blocktime is an exact flag, not a --rec-<script> reader dir.
+    {
+        quesel_ocr::Options rb;
+        quesel_ocr::TessOptions rbt;
+        std::vector<std::string> rbu;
+        CHECK(quesel_ocr::parse_options({"--rec-omp-blocktime", "0"}, &rb, &rbt, &rbu).empty());
+        CHECK(rb.rec_omp_blocktime == 0);
+        CHECK(rb.omp_blocktime == -1);
+        CHECK(rb.script_rec_dirs.empty());
+    }
+
+    // INT8 model switch options (default off = identical to master).
+    {
+        quesel_ocr::Options io;
+        quesel_ocr::TessOptions it;
+        std::vector<std::string> iu;
+        CHECK(quesel_ocr::parse_options({}, &io, &it, &iu).empty());
+        CHECK(io.int8_models.empty());
+        CHECK(!io.int8_force);
+        err = quesel_ocr::parse_options(
+            {"--int8-models", "v6_small_rec_fg,v6_tiny_det_fg", "--int8-force", "1"},
+            &io, &it, &iu);
+        CHECK(err.empty());
+        CHECK(io.int8_models == "v6_small_rec_fg,v6_tiny_det_fg");
+        CHECK(io.int8_force);
+    }
+
+    // Rescue re-read options (default off = current behaviour).
+    {
+        quesel_ocr::Options ro;
+        quesel_ocr::TessOptions rt;
+        std::vector<std::string> ru;
+        err = quesel_ocr::parse_options(
+            {"--tall-restack", "1", "--tall-restack-gate", "minp",
+             "--tall-restack-below", "0.8", "--tall-restack-min-aspect", "1.6",
+             "--tall-restack-valley", "0.25", "--tall-restack-min-cell", "0.6",
+             "--tall-restack-max-cell", "1.5", "--tall-restack-gap", "0.1",
+             "--tall-restack-target", "0.85", "--tall-restack-margin", "0.05",
+             "--invert-reread", "1", "--invert-reread-gate", "margin",
+             "--invert-reread-below", "0.85", "--invert-reread-sat", "0.5",
+             "--invert-reread-border", "0.05", "--invert-reread-margin", "0.04",
+             "--invert-reread-variants", "invert,gray", "--rescue-min-conf", "0.7",
+             "--rescue-min-conf-arabic", "0.75"},
+            &ro, &rt, &ru);
+        CHECK(err.empty());
+        CHECK(ro.tall_restack);
+        CHECK(ro.tall_restack_gate == "minp");
+        CHECK(ro.tall_restack_below == 0.8);
+        CHECK(ro.tall_restack_min_aspect == 1.6);
+        CHECK(ro.tall_restack_valley == 0.25);
+        CHECK(ro.tall_restack_min_cell == 0.6);
+        CHECK(ro.tall_restack_max_cell == 1.5);
+        CHECK(ro.tall_restack_gap == 0.1);
+        CHECK(ro.tall_restack_target == 0.85);
+        CHECK(ro.tall_restack_margin == 0.05);
+        CHECK(ro.invert_reread);
+        CHECK(ro.invert_reread_gate == "margin");
+        CHECK(ro.invert_reread_below == 0.85);
+        CHECK(ro.invert_reread_sat == 0.5);
+        CHECK(ro.invert_reread_border == 0.05);
+        CHECK(ro.invert_reread_margin == 0.04);
+        CHECK(join(ro.invert_reread_variants) == "invert|gray");
+        CHECK(ro.rescue_min_conf == 0.7);
+        CHECK(ro.rescue_min_conf_arabic == 0.75);
+        quesel_ocr::Options def;
+        quesel_ocr::TessOptions deft;
+        std::vector<std::string> defu;
+        CHECK(quesel_ocr::parse_options({}, &def, &deft, &defu).empty());
+        CHECK(!def.tall_restack);
+        CHECK(!def.invert_reread);
+        CHECK(def.rescue_min_conf == 0.0);
+        CHECK(def.rescue_min_conf_arabic == 0.0);
+        CHECK(join(def.invert_reread_variants) == "invert|gray");
+    }
+
+    // CLI-only flags come back through *unknown, with their value.
+    quesel_ocr::Options cli_opts;
+    quesel_ocr::TessOptions cli_tess;
+    std::vector<std::string> cli_unknown;
+    err = quesel_ocr::parse_options(
+        {"--images", "data/parity/images", "--out", "o.jsonl", "--warmup", "0",
+         "--chars", "--line-pad-frac", "0.1"},
+        &cli_opts, &cli_tess, &cli_unknown);
+    CHECK(err.empty());
+    CHECK(join(cli_unknown) ==
+          "--images|data/parity/images|--out|o.jsonl|--warmup|0|--chars|"
+          "--line-pad-frac|0.1");
+
+    // Bad values and missing values are errors.
+    quesel_ocr::Options bad;
+    quesel_ocr::TessOptions bad_tess;
+    std::vector<std::string> bad_unknown;
+    CHECK(!quesel_ocr::parse_options({"--threads", "x"}, &bad, &bad_tess, &bad_unknown).empty());
+    CHECK(!quesel_ocr::parse_options({"--det-backend", "tensorrt"}, &bad, &bad_tess,
+                                &bad_unknown).empty());
+    CHECK(!quesel_ocr::parse_options({"--limit-type", "sideways"}, &bad, &bad_tess,
+                                &bad_unknown).empty());
+    CHECK(!quesel_ocr::parse_options({"--det"}, &bad, &bad_tess, &bad_unknown).empty());
+    CHECK(!quesel_ocr::parse_options({"--no-such-flag"}, &bad, &bad_tess, &bad_unknown).empty());
+
+    // Arabic/Sorani space corrector and crop/merge options.
+    quesel_ocr::Options ar;
+    quesel_ocr::TessOptions ar_tess;
+    std::vector<std::string> ar_unknown;
+    err = quesel_ocr::parse_options(
+        {"--ar-space-fix", "1", "--ar-space-ins", "0.7", "--ar-space-del", "-0.4",
+         "--ar-space-lex", "models/lex_ar_v1", "--ckb-space-lex", "models/lex_ckb_v1",
+         "--ar-crop-pad-y", "0.2", "--ar-crop-pad-x", "0.06", "--ar-merge-boxes", "1",
+         "--ar-merge-gap", "0.55"},
+        &ar, &ar_tess, &ar_unknown);
+    CHECK(err.empty());
+    CHECK(ar.ar_space_fix);
+    CHECK(ar.ar_space_ins == 0.7 && ar.ar_space_del == -0.4);
+    CHECK(ar.ar_space_lex_dir == "models/lex_ar_v1");
+    CHECK(ar.ckb_space_lex_dir == "models/lex_ckb_v1");
+    CHECK(ar.ar_crop_pad_y == 0.2 && ar.ar_crop_pad_x == 0.06);
+    CHECK(ar.ar_merge_boxes && ar.ar_merge_gap == 0.55);
+    CHECK(ar_unknown.empty());
+
+    // Kurdish page route lexicon rule.
+    quesel_ocr::Options kr;
+    quesel_ocr::TessOptions kr_tess;
+    std::vector<std::string> kr_unknown;
+    err = quesel_ocr::parse_options({"--rec-ckb", "ckb28_rec", "--ckb-route-lex", "lex_ckb_v1",
+                                "--ckb-route-lex-margin", "1.5", "--ckb-route-lex-oov", "-16"},
+                               &kr, &kr_tess, &kr_unknown);
+    CHECK(err.empty());
+    CHECK(kr.ckb_route_lex_dir == "lex_ckb_v1");
+    CHECK(kr.ckb_route_lex_margin == 1.5 && kr.ckb_route_lex_oov == -16.0);
+    quesel_ocr::Options kd;
+    CHECK(kd.ckb_route_lex_dir.empty() && kd.ckb_route_lex_margin == 0.0 &&
+          kd.ckb_route_lex_oov == -18.0);
+    CHECK(!quesel_ocr::parse_options({"--ckb-route-lex-oov", "2"}, &kr, &kr_tess, &kr_unknown).empty());
+}
+
+void test_load_profile() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path();
+    const std::filesystem::path path = dir / "quesel_ocr_test_options_profile.txt";
+    {
+        std::ofstream out(path);
+        out << "# detector\n"
+            << "--det v6_tiny_det_fg\n"
+            << "--det-photo v6_small_det_fg   # photo detector\n"
+            << "\n"
+            << "# readers\n"
+            << "--rec v6_tiny_rec_fg\n"
+            << "--rec-latin v5_packs_ip/ocr-latin\n"
+            << "--script-cls script_cls_v2\n"
+            << "--cascade-rec v6_small_rec_fg\n"
+            << "--tta-orient textline_ori_x025\n"
+            << "--limit-side 736\n"
+            << "--threads 2\n"
+            << "--tess-height 48   # Tesseract crop height\n";
+    }
+    quesel_ocr::Options opts;
+    quesel_ocr::TessOptions tess;
+    std::string err = quesel_ocr::load_profile(path.string(), "models", &opts, &tess);
+    CHECK(err.empty());
+    CHECK(opts.det_dir == "models/v6_tiny_det_fg");
+    CHECK(opts.det_photo_dir == "models/v6_small_det_fg");
+    CHECK(opts.rec_dir == "models/v6_tiny_rec_fg");
+    CHECK(opts.script_rec_dirs.at("latin") == "models/v5_packs_ip/ocr-latin");
+    CHECK(opts.script_cls_dir == "models/script_cls_v2");
+    CHECK(opts.cascade_rec_dir == "models/v6_small_rec_fg");
+    CHECK(opts.tta_orient_dir == "models/textline_ori_x025");
+    CHECK(opts.limit_side_len == 736);
+    CHECK(opts.threads == 2);
+    CHECK(tess.height == 48);
+
+    // Absolute model paths are not prefixed with the model root.
+    {
+        std::ofstream out(path);
+        out << "--det /opt/models/v6_tiny_det\n";
+    }
+    quesel_ocr::Options abs;
+    quesel_ocr::TessOptions abs_tess;
+    CHECK(quesel_ocr::load_profile(path.string(), "models", &abs, &abs_tess).empty());
+    CHECK(abs.det_dir == "/opt/models/v6_tiny_det");
+
+    // Unknown flags in a profile are an error.
+    {
+        std::ofstream out(path);
+        out << "--det v6_tiny_det\n--bogus 1\n";
+    }
+    quesel_ocr::Options bad;
+    quesel_ocr::TessOptions bad_tess;
+    CHECK(!quesel_ocr::load_profile(path.string(), "models", &bad, &bad_tess).empty());
+
+    // A missing profile is an error.
+    quesel_ocr::Options missing;
+    quesel_ocr::TessOptions missing_tess;
+    CHECK(!quesel_ocr::load_profile(path.string() + ".does-not-exist", "models", &missing,
+                               &missing_tess).empty());
+
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+std::filesystem::path find_repo_root() {
+    std::error_code ec;
+    std::filesystem::path p = std::filesystem::current_path(ec);
+    for (int i = 0; i < 8; ++i) {
+        if (std::filesystem::is_directory(p / "models" / "v6_tiny_det", ec) &&
+            std::filesystem::is_directory(p / "data" / "parity" / "images", ec))
+            return p;
+        if (!p.has_parent_path()) break;
+        p = p.parent_path();
+    }
+    return {};
+}
+
+void test_run_pixels() {
+    const std::filesystem::path root = find_repo_root();
+    if (root.empty()) {
+        std::printf("SKIP run_pixels: repository root with models/v6_tiny_det and "
+                    "data/parity/images not found from %s\n",
+                    std::filesystem::current_path().string().c_str());
+        return;
+    }
+    std::vector<std::string> images;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(root / "data" / "parity" / "images",
+                                                              ec)) {
+        if (e.is_regular_file(ec)) images.push_back(e.path().string());
+    }
+    if (images.empty()) {
+        std::printf("SKIP run_pixels: no images in data/parity/images\n");
+        return;
+    }
+    std::sort(images.begin(), images.end());
+    const std::string image = images.front();
+
+    cv::Mat bgr = cv::imread(image, cv::IMREAD_COLOR);
+    CHECK(!bgr.empty());
+    if (bgr.empty()) return;
+
+    quesel_ocr::Options opts;
+    opts.det_dir = (root / "models" / "v6_tiny_det").string();
+    opts.rec_dir = (root / "models" / "v6_tiny_rec").string();
+    opts.threads = 4;
+    opts.rec_workers = 4;
+    quesel_ocr::Engine engine;
+    std::string err = engine.init(opts);
+    CHECK(err.empty());
+    if (!err.empty()) {
+        std::printf("init error: %s\n", err.c_str());
+        return;
+    }
+
+    quesel_ocr::ImageResult ref;
+    err = engine.run(bgr, &ref);
+    CHECK(err.empty());
+
+    cv::Mat rgba;
+    cv::cvtColor(bgr, rgba, cv::COLOR_BGR2RGBA);
+    quesel_ocr::ImageResult pix_rgba;
+    err = engine.run_pixels(rgba.data, rgba.cols, rgba.rows,
+                            static_cast<int>(rgba.step), quesel_ocr::PixelFormat::RGBA8888,
+                            &pix_rgba);
+    CHECK(err.empty());
+    CHECK(same_result(ref, pix_rgba));
+
+    cv::Mat rgb;
+    cv::cvtColor(bgr, rgb, cv::COLOR_BGR2RGB);
+    quesel_ocr::ImageResult pix_rgb;
+    err = engine.run_pixels(rgb.data, rgb.cols, rgb.rows, static_cast<int>(rgb.step),
+                            quesel_ocr::PixelFormat::RGB888, &pix_rgb);
+    CHECK(err.empty());
+    CHECK(same_result(ref, pix_rgb));
+
+    quesel_ocr::ImageResult pix_bgr;
+    err = engine.run_pixels(bgr.data, bgr.cols, bgr.rows, static_cast<int>(bgr.step),
+                            quesel_ocr::PixelFormat::BGR888, &pix_bgr);
+    CHECK(err.empty());
+    CHECK(same_result(ref, pix_bgr));
+
+    // The conversion time belongs to decode_ms.
+    CHECK(pix_bgr.stages.decode_ms >= 0.0);
+}
+
+// A per-script reader directory that does not exist must not fail init or the
+// image run: the line keeps the reading it would get without that mapping, the
+// image lists the directory in missing_models, and the fallback result is
+// identical to an engine that never had the mapping.
+void test_missing_reader() {
+    const std::filesystem::path root = find_repo_root();
+    if (root.empty()) {
+        std::printf("SKIP missing_reader: repository root not found\n");
+        return;
+    }
+    std::vector<std::string> images;
+    std::error_code ec;
+    const std::filesystem::path imgdir = root / "data" / "dev" / "scene_arabic" / "images";
+    for (const auto& e : std::filesystem::directory_iterator(imgdir, ec)) {
+        if (e.is_regular_file(ec)) images.push_back(e.path().string());
+    }
+    std::sort(images.begin(), images.end());
+    const std::filesystem::path profile = root / "engine" / "profiles" / "best.txt";
+    if (images.empty() || !std::filesystem::is_regular_file(profile, ec) ||
+        !std::filesystem::is_directory(root / "models" / "script_cls_v2", ec)) {
+        std::printf("SKIP missing_reader: scene_arabic images, best profile or "
+                    "script_cls_v2 not found\n");
+        return;
+    }
+    cv::Mat bgr = cv::imread(images.front(), cv::IMREAD_COLOR);
+    CHECK(!bgr.empty());
+    if (bgr.empty()) return;
+
+    quesel_ocr::Options opts;
+    quesel_ocr::TessOptions tess;
+    std::string err =
+        quesel_ocr::load_profile(profile.string(), (root / "models").string(), &opts, &tess);
+    CHECK(err.empty());
+    if (!err.empty()) return;
+    const std::string missing = (root / "models" / "miss31_no_such_reader").string();
+    opts.script_rec_dirs["arabic"] = missing;
+    opts.threads = 4;
+    opts.rec_workers = 4;
+
+    quesel_ocr::Engine engine;
+    err = engine.init(opts);
+    CHECK(err.empty());
+    if (!err.empty()) {
+        std::printf("missing_reader init error: %s\n", err.c_str());
+        return;
+    }
+    quesel_ocr::ImageResult with_missing;
+    err = engine.run(bgr, &with_missing);
+    CHECK(err.empty());
+    CHECK(std::find(with_missing.missing_models.begin(),
+                    with_missing.missing_models.end(),
+                    missing) != with_missing.missing_models.end());
+
+    // Same image and options, but as if the script had no reader mapped.
+    quesel_ocr::Options unmapped = opts;
+    unmapped.script_rec_dirs.erase("arabic");
+    quesel_ocr::Engine plain;
+    err = plain.init(unmapped);
+    CHECK(err.empty());
+    if (err.empty()) {
+        quesel_ocr::ImageResult without;
+        err = plain.run(bgr, &without);
+        CHECK(err.empty());
+        CHECK(without.missing_models.empty());
+        CHECK(same_result(with_missing, without));
+    }
+}
+
+}  // namespace
+
+int main() {
+    test_parse_options();
+    test_load_profile();
+    test_run_pixels();
+    test_missing_reader();
+    if (failures == 0) {
+        std::printf("test_options: all checks passed\n");
+        return 0;
+    }
+    std::printf("test_options: %d failure(s)\n", failures);
+    return 1;
+}

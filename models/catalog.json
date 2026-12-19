@@ -1,0 +1,92 @@
+{
+  "comment": "Hand-written metadata for every model directory the profiles use. scripts/package_models.py adds sizes, hashes and the profiles that use each directory, and writes models/manifest.json. Details of every change: docs/MODEL-CHANGES.md.",
+  "licences": {
+    "Apache-2.0": "LICENSES/Apache-2.0.txt"
+  },
+  "models": {
+    "v6_tiny_det_fg": {
+      "required": true,
+      "purpose": "text line detector (all profiles)",
+      "licence": "Apache-2.0",
+      "source": "PaddleOCR PP-OCRv6 tiny detector (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+      "changes": "ncnn graph only: GELU layers switched to ncnn's fast (tanh) GELU; weights unchanged (MODEL-CHANGES section 1)"
+    },
+    "v6_tiny_rec_fg": {
+      "required": true,
+      "purpose": "base line reader: Latin, Chinese, Japanese kanji, digits (all profiles)",
+      "licence": "Apache-2.0",
+      "source": "PaddleOCR PP-OCRv6 tiny recogniser (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+      "changes": "ncnn graph only: fast GELU; weights unchanged (MODEL-CHANGES section 1)"
+    },
+    "script_cls_v2": {
+      "required": true,
+      "purpose": "script classifier for each line (Latin, Han/kana, Hangul, Cyrillic, Arabic, Greek, Thai, Devanagari, symbols)",
+      "licence": "Apache-2.0",
+      "source": "quesel-ocr, new model trained on synthetic crops: Tatoeba sentences (CC BY 2.0 FR, https://tatoeba.org) rendered with Noto fonts (SIL OFL 1.1)",
+      "changes": "new model (MODEL-CHANGES section 2)"
+    },
+    "script_cls_v4": {
+      "required": false,
+      "purpose": "second script classifier for 17 more scripts (Armenian ... Tibetan), routes lines to the Tesseract readers",
+      "licence": "Apache-2.0",
+      "source": "quesel-ocr, new model trained on synthetic multi-script pages: Tatoeba sentences (CC BY 2.0 FR) rendered with Noto fonts (SIL OFL 1.1), cropped by the engine's own detector",
+      "changes": "new model (MODEL-CHANGES section 2b)"
+    },
+    "textline_ori_x025": {
+      "required": false,
+      "purpose": "upside-down (180 degree) line check (best, accurate)",
+      "licence": "Apache-2.0",
+      "source": "PaddleOCR PP-LCNet_x0_25_textline_ori (PaddlePaddle, Apache-2.0), converted to ncnn",
+      "changes": "format conversion only; weights unchanged (MODEL-CHANGES section 4)"
+    },
+    "v6_small_rec_fg": {
+      "required": false,
+      "purpose": "larger reader: Japanese kana pages and re-reads of low-confidence lines (best, accurate)",
+      "licence": "Apache-2.0",
+      "source": "PaddleOCR PP-OCRv6 small recogniser (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+      "changes": "ncnn graph only: fast GELU; weights unchanged (MODEL-CHANGES section 1)"
+    },
+    "v6_small_det_fg": {
+      "required": false,
+      "purpose": "larger detector for photos (accurate profile only)",
+      "licence": "Apache-2.0",
+      "source": "PaddleOCR PP-OCRv6 small detector (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+      "changes": "ncnn graph only: fast GELU; weights unchanged (MODEL-CHANGES section 1)"
+    },
+    "v5_packs_ip/*": {
+      "required": false,
+      "purpose": "per-script reader for {script} lines",
+      "licence": "Apache-2.0",
+      "source": "PaddleOCR PP-OCRv5 mobile {script} recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+      "changes": "ncnn graph only: squeeze-excite 1x1 convolutions after global pooling written as InnerProduct with the same weights; cfg.txt/dict.txt generated from rec.yml (MODEL-CHANGES sections 3, 3b)"
+    },
+    "ckb28_rec": {
+      "required": false,
+      "purpose": "Sorani Kurdish reader, used on pages decided to be Kurdish",
+      "licence": "Apache-2.0",
+      "source": "quesel-ocr, fine-tuned from PaddleOCR PP-OCRv5 mobile Arabic recogniser (Apache-2.0) on synthetic lines: Wikipedia ckb/ar text (CC BY-SA 4.0, Wikimedia Foundation / Wikipedia contributors) rendered with Google Fonts families (SIL OFL 1.1)",
+      "changes": "new weights (fine-tune), same architecture and dictionary as the Arabic reader (MODEL-CHANGES section 11)"
+    },
+    "lex_ar_v1": {
+      "required": false,
+      "purpose": "Arabic word table: Arabic-script word spacing and the Kurdish page decision",
+      "licence": "CC0-1.0",
+      "source": "quesel-ocr, word and word-pair counts from the HPLT 2.0 cleaned Arabic data (CC0 1.0, https://hplt-project.org)",
+      "changes": "new data (MODEL-CHANGES section 12)"
+    },
+    "lex_ckb_v1": {
+      "required": false,
+      "purpose": "Sorani Kurdish word table: Kurdish page decision",
+      "licence": "CC0-1.0",
+      "source": "quesel-ocr, word and word-pair counts from the HPLT 2.0 cleaned Sorani data (CC0 1.0, https://hplt-project.org)",
+      "changes": "new data (MODEL-CHANGES sections 12, 12b)"
+    },
+    "tess/*": {
+      "required": false,
+      "purpose": "Tesseract LSTM reader for {script} lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+      "licence": "Apache-2.0",
+      "source": "tessdata_fast {lang}.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+      "changes": "unchanged; tess.txt names the language"
+    }
+  }
+}

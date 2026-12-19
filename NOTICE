@@ -1,0 +1,6 @@
+quesel-ocr
+Copyright 2026 shkibd
+
+This product includes model weights from PaddleOCR (Copyright PaddlePaddle Authors,
+Apache License 2.0) and Tesseract tessdata_fast (Apache License 2.0), converted to the ncnn
+format and modified as described in docs/MODEL-CHANGES.md. See THIRD_PARTY_NOTICES.md.

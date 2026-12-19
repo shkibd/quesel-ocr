@@ -1,0 +1,88 @@
+# quesel-ocr accurate profile: every line also read by v6 small (cascade threshold
+# 1.01 = every line), TTA and the orientation classifier; v6 small also detects
+# non-screenshot (photo) images.
+#
+# Model paths are relative to the model root passed to load_profile()
+# (e.g. --model-root models).  Thread counts and --fp16 are device settings,
+# not profile settings: the app sets them (Options::threads/rec_workers/fp16).
+
+# detector (screenshots: v6 tiny; photos: v6 small)
+--det v6_tiny_det_fg
+--det-photo v6_small_det_fg
+--det-policy adaptive
+--long-cap 960
+--short-side 960
+
+# readers per script
+--rec v6_tiny_rec_fg
+--rec-latin v5_packs_ip/ocr-latin
+--rec-kana v6_small_rec_fg
+--rec-hangul v5_packs_ip/ocr-korean
+--rec-cyrillic v5_packs_ip/ocr-cyrillic
+--rec-arabic v5_packs_ip/ocr-arabic
+--rec-greek v5_packs_ip/ocr-greek
+--rec-thai v5_packs_ip/ocr-thai
+--rec-devanagari v5_packs_ip/ocr-devanagari
+--rec-armenian tess/armenian
+--rec-bengali tess/bengali
+--rec-ethiopic tess/ethiopic
+--rec-georgian tess/georgian
+--rec-gujarati tess/gujarati
+--rec-gurmukhi tess/gurmukhi
+--rec-hebrew tess/hebrew
+--rec-kannada tess/kannada
+--rec-khmer tess/khmer
+--rec-lao tess/lao
+--rec-malayalam tess/malayalam
+--rec-myanmar tess/myanmar
+--rec-oriya tess/oriya
+--rec-sinhala tess/sinhala
+--rec-tamil tess/tamil
+--rec-telugu tess/telugu
+--rec-tibetan tess/tibetan
+--rec-ckb ckb28_rec
+# Kurdish page rule from the word tables (ckb40): a page whose Arabic-reader words
+# fit the Sorani table better than the Arabic one (--ar-space-lex) is also
+# re-read with the Kurdish reader.
+--ckb-route-lex lex_ckb_v1
+
+# script classifiers
+--script-cls script_cls_v2
+--script-cls-new script_cls_v4
+--cls-new-thresh 0.3
+--cls-new-page-thresh 0.5
+--top2-page-evidence 1
+--page-prior 1
+
+# re-read gates: cascade every line + TTA + orientation classifier
+--cascade-rec v6_small_rec_fg
+--cascade-below 1.01
+--cascade-threads 1
+--cascade-routed 1
+--cascade-revive-conf 0.95
+--tta-below 0.9
+--tta-variants rot180
+--tta-orient textline_ori_x025
+
+# post-processing
+--min-conf 0.8
+--min-conf-short 0.85
+--filter-symbols 1
+--route-by-text 1
+--arabic-variant-norm 1
+--split-gaps 1
+--prune-edges 1
+--rejoin-frags 1
+
+# Arabic-script word spacing (ar33): space-only corrector with the HPLT Arabic
+# word table
+--ar-space-fix 1
+--ar-space-lex lex_ar_v1
+--ar-space-lex-margin 2.5
+
+# rescue re-reads of low-confidence lines (jp32b): restacked tall crops,
+# grey-stretched dark/saturated crops; rescued lines must reach 0.9
+--tall-restack 1
+--invert-reread 1
+--invert-reread-variants gray
+--rescue-min-conf 0.9

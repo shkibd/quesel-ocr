@@ -1,0 +1,782 @@
+// Engine option parsing shared by quesel_ocr_cli and the library API.
+//
+// quesel_ocr_cli used to parse every engine flag itself.  Apps that embed the engine
+// (the Android app) must be able to apply the same flags without the CLI and
+// load them from a profile file, so the parser lives here:
+//   parse_options - flags from a command line / argument vector;
+//   load_profile  - flags from a profile text file.
+// Flags that only concern the CLI (input images, output file, warmup, repeats,
+// crop dumping, rec list, --chars, --line-pad-frac, --help) are not applied:
+// parse_options returns them through *unknown (flag, then its value when it
+// takes one) so the CLI can handle them.  In a profile they are an error.
+
+#include "quesel_ocr/quesel_ocr.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "recognizer.h"
+#include "util.h"
+
+namespace quesel_ocr {
+namespace {
+
+// CLI-only flags: not applied to Options/TessOptions.  true = takes one value.
+struct CliFlag {
+    const char* name;
+    bool takes_value;
+};
+
+const CliFlag kCliFlags[] = {
+    {"--images", true},      {"--out", true},         {"--warmup", true},
+    {"--repeats", true},     {"--chars", false},      {"--line-list", true},
+    {"--dump-crops", true},  {"--line-pad-frac", true}, {"--profile", true},
+    {"--model-root", true},  {"--device-auto", false}, {"-h", false},           {"--help", false},
+};
+
+const CliFlag* find_cli_flag(const std::string& a) {
+    for (const CliFlag& f : kCliFlags) {
+        if (a == f.name) return &f;
+    }
+    return nullptr;
+}
+
+bool is_relative_path(const std::string& value) {
+    return !std::filesystem::path(value).is_absolute();
+}
+
+std::string resolve_model_path(const std::string& root, const std::string& value) {
+    if (value.empty() || root.empty() || !is_relative_path(value)) return value;
+    return (std::filesystem::path(root) / value).string();
+}
+
+// Parses one argument vector.  model_root empty = no profile path resolution.
+std::string parse_args(const std::vector<std::string>& args, const std::string& model_root,
+                       Options* opts, TessOptions* tess, std::vector<std::string>* unknown) {
+    // Android builds the engine with -fno-exceptions, so errors are collected
+    // in err and the loop stops at the end of the iteration that set it.
+    std::string err;
+    {
+        for (size_t i = 0; i < args.size(); ++i) {
+            const std::string a = args[i];
+            auto value = [&](const char* flag) -> std::string {
+                if (i + 1 >= args.size()) {
+                    if (err.empty()) err = std::string("missing value for ") + flag;
+                    return std::string();
+                }
+                return args[++i];
+            };
+            auto bad = [&](const std::string& flag) {
+                if (err.empty()) err = "bad " + flag + " value";
+            };
+            auto dbl = [&](const char* flag) -> double {
+                const std::string v = value(flag);
+                char* end = nullptr;
+                const double d = std::strtod(v.c_str(), &end);
+                if (!end || *end != '\0') bad(flag);
+                return d;
+            };
+            auto int_arg = [&](const std::string& v, const std::string& flag) -> int {
+                int out = 0;
+                if (!parse_int(v, &out)) bad(flag);
+                return out;
+            };
+
+            // Values of model-directory/file flags read from a profile are
+            // relative to the model root; command-line parsing passes an empty
+            // root and leaves them alone.
+            auto mpath = [&](const std::string& v) -> std::string {
+                return model_root.empty() ? v : resolve_model_path(model_root, v);
+            };
+
+            const CliFlag* cli = find_cli_flag(a);
+            if (cli) {
+                if (!unknown) {
+                    err = "unknown flag in profile: " + a;
+                    break;
+                }
+                unknown->push_back(a);
+                if (cli->takes_value) unknown->push_back(value(a.c_str()));
+                continue;
+            }
+
+            if (a == "--det") {
+                opts->det_dir = mpath(value("--det"));
+            } else if (a == "--det-photo") {
+                opts->det_photo_dir = mpath(value("--det-photo"));
+            } else if (a == "--det-backend") {
+                const std::string v = value("--det-backend");
+                if (v != "ncnn" && v != "mnn")
+                    err = "--det-backend must be ncnn or mnn";
+                opts->det_backend = v;
+            } else if (a == "--det-mnn") {
+                opts->det_mnn = mpath(value("--det-mnn"));
+            } else if (a == "--mnn-forward") {
+                const std::string v = value("--mnn-forward");
+                if (v != "cpu" && v != "opencl" && v != "vulkan")
+                    err = "--mnn-forward must be cpu, opencl or vulkan";
+                opts->mnn_forward = v;
+            } else if (a == "--mnn-precision") {
+                const std::string v = value("--mnn-precision");
+                if (v != "low" && v != "normal" && v != "high")
+                    err = "--mnn-precision must be low, normal or high";
+                opts->mnn_precision = v;
+            } else if (a == "--mnn-cache") {
+                opts->mnn_cache = value("--mnn-cache");
+            } else if (a == "--mnn-tune") {
+                const std::string v = value("--mnn-tune");
+                if (v != "none" && v != "fast" && v != "normal" && v != "wide")
+                    err = "--mnn-tune must be none, fast, normal or wide";
+                opts->mnn_tune = v;
+            } else if (a == "--mnn-buckets") {
+                opts->mnn_buckets = int_arg(value("--mnn-buckets"), a) != 0;
+            } else if (a == "--rec") {
+                opts->rec_dir = mpath(value("--rec"));
+            } else if (a == "--limit-type") {
+                opts->limit_type = value("--limit-type");
+            } else if (a == "--limit-side") {
+                opts->limit_side_len = int_arg(value("--limit-side"), a);
+            } else if (a == "--threads") {
+                opts->threads = int_arg(value("--threads"), a);
+            } else if (a == "--rec-workers") {
+                opts->rec_workers = int_arg(value("--rec-workers"), a);
+            } else if (a == "--omp-blocktime") {
+                const int v = int_arg(value("--omp-blocktime"), a);
+                if (v < -1) bad(a);
+                opts->omp_blocktime = v;
+            } else if (a == "--rec-omp-blocktime") {
+                const int v = int_arg(value("--rec-omp-blocktime"), a);
+                if (v < -1) bad(a);
+                opts->rec_omp_blocktime = v;
+            } else if (a == "--cls-pool") {
+                const int v = int_arg(value("--cls-pool"), a);
+                if (v < -1 || v > 2) bad(a);
+                opts->cls_pool = v;
+            } else if (a == "--sched") {
+                const std::string v = value("--sched");
+                if (v == "legacy") {
+                    opts->sched_legacy = true;
+                } else if (v == "new" || v == "chain" || v == "default") {
+                    opts->sched_legacy = false;
+                } else {
+                    err = "--sched must be new or legacy";
+                }
+            } else if (a == "--fp16") {
+                opts->fp16 = int_arg(value("--fp16"), a) != 0;
+            } else if (a == "--vulkan-det") {
+                opts->vulkan_det = int_arg(value("--vulkan-det"), a) != 0;
+            } else if (a == "--vulkan-rec") {
+                opts->vulkan_rec = int_arg(value("--vulkan-rec"), a) != 0;
+            } else if (a == "--big-cores") {
+                opts->big_cores = int_arg(value("--big-cores"), a) != 0;
+            } else if (a == "--min-conf") {
+                opts->min_conf = dbl("--min-conf");
+            } else if (a == "--min-conf-short") {
+                opts->min_conf_short = dbl("--min-conf-short");
+            } else if (a == "--min-conf-routed") {
+                opts->min_conf_routed = dbl("--min-conf-routed");
+            } else if (a == "--filter-symbols") {
+                opts->filter_symbols = int_arg(value("--filter-symbols"), a) != 0;
+            } else if (a == "--route-by-text") {
+                opts->route_by_text = int_arg(value("--route-by-text"), a) != 0;
+            } else if (a == "--arabic-variant-norm") {
+                opts->arabic_variant_norm = int_arg(value("--arabic-variant-norm"), a) != 0;
+            } else if (a == "--ar-space-fix") {
+                opts->ar_space_fix = int_arg(value("--ar-space-fix"), a) != 0;
+            } else if (a == "--ar-space-ins") {
+                opts->ar_space_ins = dbl("--ar-space-ins");
+            } else if (a == "--ar-space-del") {
+                opts->ar_space_del = dbl("--ar-space-del");
+            } else if (a == "--ar-space-wps") {
+                opts->ar_space_w_ps = dbl("--ar-space-wps");
+            } else if (a == "--ar-space-wgap") {
+                opts->ar_space_w_gap = dbl("--ar-space-wgap");
+            } else if (a == "--ar-space-wink") {
+                opts->ar_space_w_ink = dbl("--ar-space-wink");
+            } else if (a == "--ar-space-wgappx") {
+                opts->ar_space_w_gappx = dbl("--ar-space-wgappx");
+            } else if (a == "--ar-space-lex") {
+                opts->ar_space_lex_dir = mpath(value("--ar-space-lex"));
+            } else if (a == "--ckb-space-lex") {
+                opts->ckb_space_lex_dir = mpath(value("--ckb-space-lex"));
+            } else if (a == "--ar-space-lex-margin") {
+                opts->ar_space_lex_margin = dbl("--ar-space-lex-margin");
+            } else if (a == "--ar-space-lex-vis") {
+                opts->ar_space_lex_vis = dbl("--ar-space-lex-vis");
+            } else if (a == "--ar-space-lex-uni") {
+                opts->ar_space_lex_uni = dbl("--ar-space-lex-uni");
+            } else if (a == "--ar-space-lex-bi") {
+                opts->ar_space_lex_bi = dbl("--ar-space-lex-bi");
+            } else if (a == "--ar-space-lex-oov") {
+                opts->ar_space_lex_oov = dbl("--ar-space-lex-oov");
+            } else if (a == "--ar-space-lex-oov-len") {
+                opts->ar_space_lex_oov_len = dbl("--ar-space-lex-oov-len");
+            } else if (a == "--ar-crop-pad-y") {
+                opts->ar_crop_pad_y = dbl("--ar-crop-pad-y");
+            } else if (a == "--ar-crop-pad-x") {
+                opts->ar_crop_pad_x = dbl("--ar-crop-pad-x");
+            } else if (a == "--ar-merge-boxes") {
+                opts->ar_merge_boxes = int_arg(value("--ar-merge-boxes"), a) != 0;
+            } else if (a == "--ar-merge-angle") {
+                opts->ar_merge_angle = dbl("--ar-merge-angle");
+            } else if (a == "--ar-merge-overlap") {
+                opts->ar_merge_overlap = dbl("--ar-merge-overlap");
+            } else if (a == "--ar-merge-hmin") {
+                opts->ar_merge_hmin = dbl("--ar-merge-hmin");
+            } else if (a == "--ar-merge-hmax") {
+                opts->ar_merge_hmax = dbl("--ar-merge-hmax");
+            } else if (a == "--ar-merge-gap") {
+                opts->ar_merge_gap = dbl("--ar-merge-gap");
+            } else if (a == "--det-policy") {
+                const std::string v = value("--det-policy");
+                if (v == "fixed") {
+                    opts->det_adaptive = false;
+                } else if (v == "adaptive") {
+                    opts->det_adaptive = true;
+                } else {
+                    err = "--det-policy must be fixed or adaptive";
+                }
+            } else if (a == "--long-cap") {
+                opts->det_long_cap = int_arg(value("--long-cap"), a);
+            } else if (a == "--short-side") {
+                opts->det_short_side = int_arg(value("--short-side"), a);
+            } else if (a == "--small-max-long") {
+                opts->det_small_max_long = int_arg(value("--small-max-long"), a);
+            } else if (a == "--max-aspect") {
+                opts->det_max_aspect = dbl("--max-aspect");
+            } else if (a == "--photo-long-cap") {
+                opts->det_photo_long_cap = int_arg(value("--photo-long-cap"), a);
+            } else if (a == "--pixel-budget") {
+                const std::string v = value("--pixel-budget");
+                char* end = nullptr;
+                const long long b = std::strtoll(v.c_str(), &end, 10);
+                if (!end || *end != '\0') bad(a);
+                opts->det_pixel_budget = b;
+            } else if (a == "--crop-margin") {
+                opts->crop_margin = dbl("--crop-margin");
+            } else if (a == "--det-thresh") {
+                opts->det_thresh = dbl("--det-thresh");
+            } else if (a == "--det-box-thresh") {
+                opts->det_box_thresh = dbl("--det-box-thresh");
+            } else if (a == "--det-unclip-ratio") {
+                opts->det_unclip_ratio = dbl("--det-unclip-ratio");
+            } else if (a == "--det-unclip-x") {
+                const double d = dbl("--det-unclip-x");
+                if (d < 0.0) bad(a);
+                opts->det_unclip_x = d;
+            } else if (a == "--det-unclip-x-ar") {
+                const double d = dbl("--det-unclip-x-ar");
+                if (d <= 1.5) bad(a);
+                opts->det_unclip_x_ar = d;
+            } else if (a == "--det-valley-cut") {
+                opts->det_valley_cut = int_arg(value("--det-valley-cut"), a) != 0;
+            } else if (a == "--det-valley-depth") {
+                const double d = dbl("--det-valley-depth");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->det_valley_depth = d;
+            } else if (a == "--det-valley-prom") {
+                const double d = dbl("--det-valley-prom");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->det_valley_prom = d;
+            } else if (a == "--det-valley-min-w") {
+                const double d = dbl("--det-valley-min-w");
+                if (d < 0.0) bad(a);
+                opts->det_valley_min_w = d;
+            } else if (a == "--det-valley-min-ar") {
+                const double d = dbl("--det-valley-min-ar");
+                if (d < 0.0) bad(a);
+                opts->det_valley_min_ar = d;
+            } else if (a == "--det-valley-angle") {
+                const double d = dbl("--det-valley-angle");
+                if (d < 0.0 || d > 90.0) bad(a);
+                opts->det_valley_max_angle = d;
+            } else if (a == "--det-valley-box-thresh") {
+                const double d = dbl("--det-valley-box-thresh");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->det_valley_box_thresh = d;
+            } else if (a == "--prune-min-flat") {
+                const double d = dbl("--prune-min-flat");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->prune_min_flat = d;
+            } else if (a == "--split-min-flat") {
+                const double d = dbl("--split-min-flat");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->split_min_flat = d;
+            } else if (a == "--split-max-pitch" || a == "--split-wide-gap") {
+                const double d = dbl(a.c_str());
+                if (d < 0.0) bad(a);
+                if (a == "--split-max-pitch") opts->split_max_pitch = d;
+                else opts->split_wide_gap = d;
+            } else if (a == "--rejoin-frags") {
+                opts->rejoin_frags = int_arg(value("--rejoin-frags"), a) != 0;
+            } else if (a == "--rejoin-gap-cjk" || a == "--rejoin-gap-latin" ||
+                       a == "--rejoin-gap-other" || a == "--rejoin-height-diff" ||
+                       a == "--rejoin-ycenter" || a == "--rejoin-de-fg" ||
+                       a == "--rejoin-de-bg" || a == "--rejoin-sw" ||
+                       a == "--rejoin-space") {
+                const double d = dbl(a.c_str());
+                if (d < 0.0) bad(a);
+                if (a == "--rejoin-gap-cjk") opts->rejoin_gap_cjk = d;
+                else if (a == "--rejoin-gap-latin") opts->rejoin_gap_latin = d;
+                else if (a == "--rejoin-gap-other") opts->rejoin_gap_other = d;
+                else if (a == "--rejoin-height-diff") opts->rejoin_height_diff = d;
+                else if (a == "--rejoin-ycenter") opts->rejoin_ycenter = d;
+                else if (a == "--rejoin-de-fg") opts->rejoin_de_fg = d;
+                else if (a == "--rejoin-de-bg") opts->rejoin_de_bg = d;
+                else if (a == "--rejoin-sw") opts->rejoin_sw = d;
+                else opts->rejoin_space_frac = d;
+            } else if (a == "--prune-edges") {
+                opts->prune_edges = int_arg(value("--prune-edges"), a) != 0;
+            } else if (a == "--split-gaps") {
+                opts->split_gaps = int_arg(value("--split-gaps"), a) != 0;
+            } else if (a == "--split-min-frames") {
+                const int v = int_arg(value("--split-min-frames"), a);
+                if (v < 1) bad(a);
+                opts->split_min_frames = v;
+            } else if (a == "--split-punct-frames") {
+                const int v = int_arg(value("--split-punct-frames"), a);
+                if (v < 1) bad(a);
+                opts->split_punct_frames = v;
+            } else if (a == "--split-gap-cjk" || a == "--split-gap-latin" ||
+                       a == "--split-gap-arabic" || a == "--split-gap-indic" ||
+                       a == "--split-gap-thai" || a == "--split-space-mult" ||
+                       a == "--split-space-cap" || a == "--split-letter-med" ||
+                       a == "--split-letter-mult" || a == "--split-punct-adv") {
+                const double d = dbl(a.c_str());
+                if (d < 0.0) bad(a);
+                if (a == "--split-gap-cjk") opts->split_gap_cjk = d;
+                else if (a == "--split-gap-latin") opts->split_gap_latin = d;
+                else if (a == "--split-gap-arabic") opts->split_gap_arabic = d;
+                else if (a == "--split-gap-indic") opts->split_gap_indic = d;
+                else if (a == "--split-gap-thai") opts->split_gap_thai = d;
+                else if (a == "--split-space-mult") opts->split_space_mult = d;
+                else if (a == "--split-space-cap") opts->split_space_cap = d;
+                else if (a == "--split-letter-med") opts->split_letter_med = d;
+                else if (a == "--split-letter-mult") opts->split_letter_mult = d;
+                else opts->split_punct_adv = d;
+            } else if (a == "--det-curved") {
+                opts->det_curved = int_arg(value("--det-curved"), a) != 0;
+            } else if (a == "--det-curved-ratio") {
+                const double d = dbl("--det-curved-ratio");
+                if (d <= 0.0) bad(a);
+                opts->det_curved_ratio = d;
+            } else if (a == "--det-curved-dual") {
+                opts->det_curved_dual = int_arg(value("--det-curved-dual"), a) != 0;
+            } else if (a == "--cascade-rec") {
+                opts->cascade_rec_dir = mpath(value("--cascade-rec"));
+            } else if (a == "--cascade-rec2") {
+                opts->cascade_rec2_dir = mpath(value("--cascade-rec2"));
+            } else if (a == "--cascade2-margin") {
+                const double d = dbl("--cascade2-margin");
+                if (d < 0.0) bad(a);
+                opts->cascade2_margin = d;
+            } else if (a == "--cascade2-revive") {
+                opts->cascade2_revive = int_arg(value("--cascade2-revive"), a) != 0;
+            } else if (a == "--cascade-below") {
+                opts->cascade_below = dbl("--cascade-below");
+            } else if (a == "--cascade-gate") {
+                const std::string v = value("--cascade-gate");
+                if (v != "mean" && v != "minp" && v != "margin" && v != "any" &&
+                    v != "all")
+                    err = "--cascade-gate must be mean, minp, margin, any or all";
+                opts->cascade_gate = v;
+            } else if (a == "--cascade-minp-below" || a == "--cascade-margin-below") {
+                const double d = dbl(a.c_str());
+                if (d < 0.0) bad(a);
+                if (a == "--cascade-minp-below") opts->cascade_minp_below = d;
+                else opts->cascade_margin_below = d;
+            } else if (a == "--cascade-gate-below") {
+                const double d = dbl("--cascade-gate-below");
+                if (d < 0.0) bad(a);
+                opts->cascade_gate_below = d;
+            } else if (a == "--gate-signal-frame") {
+                const std::string v = value("--gate-signal-frame");
+                if (v != "first" && v != "peak")
+                    err = "--gate-signal-frame must be first or peak";
+                opts->gate_signal_frame = v;
+            } else if (a == "--tta-below") {
+                const double d = dbl("--tta-below");
+                if (d < 0.0) bad(a);
+                opts->tta_below = d;
+            } else if (a == "--tta-gate") {
+                const std::string v = value("--tta-gate");
+                if (v != "mean" && v != "minp" && v != "margin")
+                    err = "--tta-gate must be mean, minp or margin";
+                opts->tta_gate = v;
+            } else if (a == "--tta-gate-below") {
+                const double d = dbl("--tta-gate-below");
+                if (d < 0.0) bad(a);
+                opts->tta_gate_below = d;
+            } else if (a == "--tta-variants") {
+                const std::string v = value("--tta-variants");
+                opts->tta_variants.clear();
+                size_t start = 0;
+                while (start <= v.size()) {
+                    const size_t comma = v.find(',', start);
+                    const size_t end = comma == std::string::npos ? v.size() : comma;
+                    const std::string item = v.substr(start, end - start);
+                    if (!item.empty()) {
+                        if (item != "stretch15" && item != "stretch20" && item != "invert" &&
+                            item != "gray_norm" && item != "pad" && item != "rot180")
+                            err = "unknown --tta-variants entry: " + item;
+                        opts->tta_variants.push_back(item);
+                    }
+                    if (comma == std::string::npos) break;
+                    start = comma + 1;
+                }
+                if (!err.empty()) break;
+            } else if (a == "--cascade-pick") {
+                const std::string v = value("--cascade-pick");
+                if (v == "max") {
+                    opts->cascade_always = false;
+                } else if (v == "always") {
+                    opts->cascade_always = true;
+                } else {
+                    err = "--cascade-pick must be max or always";
+                }
+            } else if (a == "--script-cls") {
+                opts->script_cls_dir = mpath(value("--script-cls"));
+            } else if (a == "--script-cls-new") {
+                opts->script_cls_new_dir = mpath(value("--script-cls-new"));
+            } else if (a == "--cls-new-thresh" || a == "--cls-new-page-thresh" ||
+                       a == "--cls-fastpath-old") {
+                const double d = dbl(a.c_str());
+                if (d < 0.0 || d > 1.01) bad(a);
+                if (a == "--cls-new-thresh") opts->cls_new_thresh = d;
+                else if (a == "--cls-new-page-thresh") opts->cls_new_page_thresh = d;
+                else opts->cls_fastpath_old = d;
+            } else if (a == "--cls-top2-thresh") {
+                const double d = dbl("--cls-top2-thresh");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->cls_top2_thresh = static_cast<float>(d);
+            } else if (a == "--tta-orient") {
+                opts->tta_orient_dir = mpath(value("--tta-orient"));
+            } else if (a == "--tta-orient-thresh") {
+                const double d = dbl("--tta-orient-thresh");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->tta_orient_thresh = d;
+            } else if (a == "--tta-orient-all") {
+                opts->tta_orient_all = int_arg(value("--tta-orient-all"), a) != 0;
+            } else if (a == "--tta-margin") {
+                const double d = dbl("--tta-margin");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->tta_margin = d;
+            } else if (a == "--cascade-revive-conf") {
+                const double d = dbl("--cascade-revive-conf");
+                if (d < 0.0 || d > 1.01) bad(a);
+                opts->cascade_revive_conf = d;
+            } else if (a == "--tall-restack") {
+                opts->tall_restack = int_arg(value("--tall-restack"), a) != 0;
+            } else if (a == "--tall-restack-gate") {
+                const std::string v = value("--tall-restack-gate");
+                if (v != "mean" && v != "minp" && v != "margin")
+                    err = "--tall-restack-gate must be mean, minp or margin";
+                opts->tall_restack_gate = v;
+            } else if (a == "--tall-restack-below") {
+                const double d = dbl("--tall-restack-below");
+                if (d < 0.0) bad(a);
+                opts->tall_restack_below = d;
+            } else if (a == "--tall-restack-min-aspect") {
+                const double d = dbl("--tall-restack-min-aspect");
+                if (d < 1.0) bad(a);
+                opts->tall_restack_min_aspect = d;
+            } else if (a == "--tall-restack-valley") {
+                const double d = dbl("--tall-restack-valley");
+                if (d <= 0.0 || d > 1.0) bad(a);
+                opts->tall_restack_valley = d;
+            } else if (a == "--tall-restack-min-cell" ||
+                       a == "--tall-restack-max-cell") {
+                const double d = dbl(a.c_str());
+                if (d <= 0.0) bad(a);
+                if (a == "--tall-restack-min-cell") opts->tall_restack_min_cell = d;
+                else opts->tall_restack_max_cell = d;
+            } else if (a == "--tall-restack-gap") {
+                const double d = dbl("--tall-restack-gap");
+                if (d < 0.0 || d > 0.5) bad(a);
+                opts->tall_restack_gap = d;
+            } else if (a == "--tall-restack-target") {
+                const double d = dbl("--tall-restack-target");
+                if (d <= 0.0 || d > 2.0) bad(a);
+                opts->tall_restack_target = d;
+            } else if (a == "--tall-restack-margin") {
+                const double d = dbl("--tall-restack-margin");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->tall_restack_margin = d;
+            } else if (a == "--invert-reread") {
+                opts->invert_reread = int_arg(value("--invert-reread"), a) != 0;
+            } else if (a == "--invert-reread-gate") {
+                const std::string v = value("--invert-reread-gate");
+                if (v != "mean" && v != "minp" && v != "margin")
+                    err = "--invert-reread-gate must be mean, minp or margin";
+                opts->invert_reread_gate = v;
+            } else if (a == "--invert-reread-below") {
+                const double d = dbl("--invert-reread-below");
+                if (d < 0.0) bad(a);
+                opts->invert_reread_below = d;
+            } else if (a == "--invert-reread-sat") {
+                const double d = dbl("--invert-reread-sat");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->invert_reread_sat = d;
+            } else if (a == "--invert-reread-border") {
+                const double d = dbl("--invert-reread-border");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->invert_reread_border = d;
+            } else if (a == "--invert-reread-margin") {
+                const double d = dbl("--invert-reread-margin");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->invert_reread_margin = d;
+            } else if (a == "--invert-reread-variants") {
+                const std::string v = value("--invert-reread-variants");
+                opts->invert_reread_variants.clear();
+                size_t start = 0;
+                while (start <= v.size()) {
+                    const size_t comma = v.find(',', start);
+                    const size_t end = comma == std::string::npos ? v.size() : comma;
+                    const std::string item = v.substr(start, end - start);
+                    if (!item.empty()) {
+                        if (item != "invert" && item != "gray")
+                            err = "unknown --invert-reread-variants entry: " + item;
+                        opts->invert_reread_variants.push_back(item);
+                    }
+                    if (comma == std::string::npos) break;
+                    start = comma + 1;
+                }
+                if (!err.empty()) break;
+            } else if (a == "--rescue-min-conf") {
+                const double d = dbl("--rescue-min-conf");
+                if (d < 0.0 || d > 1.01) bad(a);
+                opts->rescue_min_conf = d;
+            } else if (a == "--rescue-min-conf-arabic") {
+                const double d = dbl("--rescue-min-conf-arabic");
+                if (d < 0.0 || d > 1.01) bad(a);
+                opts->rescue_min_conf_arabic = d;
+            } else if (a == "--cascade-routed") {
+                opts->cascade_routed = int_arg(value("--cascade-routed"), a) != 0;
+            } else if (a == "--cascade-threads") {
+                const int v = int_arg(value("--cascade-threads"), a);
+                if (v < 1) bad(a);
+                opts->cascade_threads = v;
+            } else if (a == "--pin-workers") {
+                opts->pin_workers = int_arg(value("--pin-workers"), a) != 0;
+            } else if (a == "--preload-readers") {
+                opts->preload_readers = int_arg(value("--preload-readers"), a) != 0;
+            } else if (a == "--route-keep-conf-other") {
+                const double d = dbl("--route-keep-conf-other");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->route_keep_conf_other = d;
+            } else if (a == "--route-keep-conf") {
+                const double d = dbl("--route-keep-conf");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->route_keep_conf = d;
+            } else if (a == "--top2-page-evidence") {
+                opts->top2_page_evidence = value("--top2-page-evidence") != "0";
+            } else if (a == "--page-prior") {
+                opts->page_prior = int_arg(value("--page-prior"), a) != 0;
+            } else if (a == "--page-prior-share") {
+                const double d = dbl("--page-prior-share");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->page_prior_share = d;
+            } else if (a == "--page-prior-below") {
+                const double d = dbl("--page-prior-below");
+                if (d < 0.0 || d > 1.01) bad(a);
+                opts->page_prior_below = d;
+            } else if (a == "--kana-cand-below") {
+                const double d = dbl("--kana-cand-below");
+                if (d < 0.0 || d > 1.01) bad(a);
+                opts->kana_cand_below = d;
+            } else if (a == "--cls-kana-thresh") {
+                const double d = dbl("--cls-kana-thresh");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->cls_kana_page_thresh = static_cast<float>(d);
+            } else if (a == "--cls-fastpath-thresh") {
+                const double d = dbl("--cls-fastpath-thresh");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->cls_fastpath_thresh = static_cast<float>(d);
+            } else if (a == "--cls-new-page-share" || a == "--cls-fastpath-share" ||
+                       a == "--cls-kana-page-share") {
+                const double d = dbl(a.c_str());
+                if (d < 0.0 || d > 1.0) bad(a);
+                if (a == "--cls-new-page-share") opts->cls_new_page_share = d;
+                else if (a == "--cls-fastpath-share") opts->cls_fastpath_share = d;
+                else opts->cls_kana_page_share = d;
+            } else if (a == "--reread-min-crop") {
+                const int v = int_arg(value("--reread-min-crop"), a);
+                if (v < 0) bad(a);
+                opts->reread_min_crop = v;
+            } else if (a == "--reread-skip-det") {
+                const double d = dbl("--reread-skip-det");
+                if (d < 0.0 || d > 1.01) bad(a);
+                opts->reread_skip_det = d;
+            } else if (a == "--rec-ckb") {
+                opts->rec_ckb_dir = mpath(value("--rec-ckb"));
+            } else if (a == "--ckb-min-lines") {
+                const int v = int_arg(value("--ckb-min-lines"), a);
+                if (v < 0) bad(a);
+                opts->ckb_min_lines = v;
+            } else if (a == "--ckb-route-lex") {
+                opts->ckb_route_lex_dir = mpath(value("--ckb-route-lex"));
+            } else if (a == "--ckb-route-lex-margin") {
+                opts->ckb_route_lex_margin = dbl("--ckb-route-lex-margin");
+            } else if (a == "--ckb-route-lex-oov") {
+                const double d = dbl("--ckb-route-lex-oov");
+                if (d > 0.0) bad(a);
+                opts->ckb_route_lex_oov = d;
+            } else if (a.rfind("--rec-", 0) == 0) {
+                // --rec-<script> DIR, dashes in the script name accepted as
+                // underscores.
+                std::string script = a.substr(6);
+                for (char& c : script) {
+                    if (c == '-') c = '_';
+                }
+                if (script.empty()) err = "bad reader option: " + a;
+                opts->script_rec_dirs[script] = mpath(value(a.c_str()));
+            } else if (a == "--pool-cap-mb") {
+                const int v = int_arg(value("--pool-cap-mb"), a);
+                if (v < 0) bad(a);
+                opts->pool_cap_mb = v;
+            } else if (a == "--fp32-models") {
+                opts->fp32_models = value("--fp32-models");
+            } else if (a == "--int8-models") {
+                opts->int8_models = value("--int8-models");
+            } else if (a == "--int8-force") {
+                opts->int8_force = int_arg(value("--int8-force"), a) != 0;
+            } else if (a == "--line-debug") {
+                opts->line_debug = int_arg(value("--line-debug"), a) != 0;
+            } else if (a == "--tess-height") {
+                const int v = int_arg(value("--tess-height"), a);
+                if (v < 16) bad(a);
+                tess->height = v;
+            } else if (a == "--tess-border") {
+                const int v = int_arg(value("--tess-border"), a);
+                if (v < 0) bad(a);
+                tess->border = v;
+            } else if (a == "--tess-psm") {
+                const int v = int_arg(value("--tess-psm"), a);
+                if (v != 7 && v != 13 && v != 8)
+                    err = "--tess-psm must be 7, 8 or 13";
+                tess->psm = v;
+            } else if (a == "--tess-polarity") {
+                const std::string v = value("--tess-polarity");
+                if (v == "auto") {
+                    tess->polarity = 0;
+                } else if (v == "dark") {
+                    tess->polarity = 1;
+                } else if (v == "light") {
+                    tess->polarity = 2;
+                } else {
+                    err = "--tess-polarity must be auto, dark or light";
+                }
+            } else {
+                err = "unknown argument: " + a;
+            }
+            if (!err.empty()) break;
+        }
+        if (!err.empty()) return err;
+        if (!opts->limit_type.empty() && opts->limit_type != "min" &&
+            opts->limit_type != "max")
+            return "--limit-type must be min or max";
+        // Same normalisation as the CLI has always done after parsing.
+        if (opts->threads < 1) opts->threads = 1;
+        if (opts->rec_workers < 1) opts->rec_workers = 1;
+    }
+    if (tess) set_tess_options(*tess);
+    return std::string();
+}
+
+}  // namespace
+
+std::string parse_options(const std::vector<std::string>& args, Options* opts,
+                          TessOptions* tess, std::vector<std::string>* unknown) {
+    if (!opts) return "parse_options: null Options";
+    if (!tess) return "parse_options: null TessOptions";
+    return parse_args(args, std::string(), opts, tess, unknown);
+}
+
+std::string load_profile(const std::string& profile_path, const std::string& model_root,
+                         Options* opts, TessOptions* tess) {
+    if (!opts) return "load_profile: null Options";
+    if (!tess) return "load_profile: null TessOptions";
+    std::ifstream in(profile_path, std::ios::binary);
+    if (!in) return "cannot open profile: " + profile_path;
+    const std::string text((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    std::vector<std::string> args;
+    std::string cur;
+    bool comment = false;
+    for (char c : text) {
+        if (comment) {
+            if (c == '\n') comment = false;
+            continue;
+        }
+        if (c == '#') {
+            comment = true;
+        } else if (std::isspace(static_cast<unsigned char>(c))) {
+            if (!cur.empty()) {
+                args.push_back(cur);
+                cur.clear();
+            }
+        } else {
+            cur += c;
+        }
+    }
+    if (!cur.empty()) args.push_back(cur);
+    const std::string err = parse_args(args, model_root, opts, tess, nullptr);
+    if (!err.empty()) return profile_path + ": " + err;
+    return std::string();
+}
+
+std::string apply_device_defaults(Options* opts) {
+    std::vector<long> caps;
+    for (int i = 0; i < 256; ++i) {
+        const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/";
+        if (!std::filesystem::exists(base)) break;
+        long cap = 0;
+        std::ifstream f(base + "cpu_capacity");
+        if (!(f >> cap) || cap <= 0) {
+            std::ifstream g(base + "cpufreq/cpuinfo_max_freq");
+            if (!(g >> cap) || cap <= 0) cap = 0;
+        }
+        caps.push_back(cap);
+    }
+    long mx = 0, mn = 0;
+    bool any = false;
+    for (long c : caps) {
+        if (c <= 0) continue;
+        if (!any) { mx = mn = c; any = true; }
+        mx = std::max(mx, c);
+        mn = std::min(mn, c);
+    }
+    const int n = static_cast<int>(caps.size());
+    opts->fp16 = true;
+    if (!any || n == 0) {
+        opts->threads = 4;
+        opts->rec_workers = 4;
+        opts->big_cores = false;
+        return "cpu layout unknown: threads 4, rec_workers 4, all cores";
+    }
+    const double ratio = static_cast<double>(mn) / static_cast<double>(mx);
+    if (ratio < 0.5) {
+        int big = 0;
+        for (long c : caps)
+            if (c >= mx / 2) ++big;
+        big = std::max(1, big);
+        opts->rec_workers = big;
+        opts->threads = std::min(4, big);
+        opts->big_cores = true;
+        return "big.LITTLE, little/big capacity " + std::to_string(ratio).substr(0, 4) +
+               ": rec_workers " + std::to_string(big) + " on big cores";
+    }
+    opts->rec_workers = n;
+    opts->threads = std::min(4, n);
+    opts->big_cores = false;
+    return "little/big capacity " + std::to_string(ratio).substr(0, 4) + ": rec_workers " +
+           std::to_string(n) + " on all cores";
+}
+
+}  // namespace quesel_ocr

@@ -1,0 +1,136 @@
+cmake_minimum_required(VERSION 3.20)
+project(quesel_ocr LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(QUESEL_OCR_ANDROID "Build for Android with the opencv-mobile static libs" OFF)
+set(QUESEL_OCR_OCV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/opencv-mobile/sdk/native"
+    CACHE PATH "opencv-mobile sdk/native directory")
+
+find_package(Threads REQUIRED)
+find_package(ncnn REQUIRED)
+
+if(QUESEL_OCR_ANDROID)
+    set(_quesel_ocr_mnn_default "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/mnn-android-v80")
+else()
+    set(_quesel_ocr_mnn_default "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/mnn-host")
+endif()
+set(QUESEL_OCR_MNN_ROOT "${_quesel_ocr_mnn_default}" CACHE PATH "MNN install root (include/MNN, lib/libMNN.a)")
+if(EXISTS "${QUESEL_OCR_MNN_ROOT}/lib/libMNN.a" AND EXISTS "${QUESEL_OCR_MNN_ROOT}/include/MNN/Interpreter.hpp")
+    set(_quesel_ocr_mnn_found ON)
+else()
+    set(_quesel_ocr_mnn_found OFF)
+endif()
+option(QUESEL_OCR_MNN "Use the optional MNN detector backend (default ON when MNN is found)" ${_quesel_ocr_mnn_found})
+option(QUESEL_OCR_TESS "Use the optional Tesseract LSTM reader backend (tess.txt in a reader dir)" OFF)
+if(QUESEL_OCR_ANDROID)
+    set(_quesel_ocr_tess_default "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tess-android")
+else()
+    set(_quesel_ocr_tess_default "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tess-host")
+endif()
+set(QUESEL_OCR_TESS_ROOT "${_quesel_ocr_tess_default}" CACHE PATH "Tesseract/Leptonica install root")
+if(QUESEL_OCR_TESS AND (NOT EXISTS "${QUESEL_OCR_TESS_ROOT}/lib/libtesseract.a" OR
+                   NOT EXISTS "${QUESEL_OCR_TESS_ROOT}/lib/libleptonica.a" OR
+                   NOT EXISTS "${QUESEL_OCR_TESS_ROOT}/include/tesseract/baseapi.h"))
+    message(FATAL_ERROR "QUESEL_OCR_TESS=ON but no Tesseract install at ${QUESEL_OCR_TESS_ROOT} "
+                        "(run scripts/build_tess.sh, or set QUESEL_OCR_TESS_ROOT / -DQUESEL_OCR_TESS=OFF)")
+endif()
+if(QUESEL_OCR_MNN AND (NOT EXISTS "${QUESEL_OCR_MNN_ROOT}/lib/libMNN.a" OR NOT EXISTS "${QUESEL_OCR_MNN_ROOT}/include/MNN/Interpreter.hpp"))
+    message(FATAL_ERROR "QUESEL_OCR_MNN=ON but no MNN install at ${QUESEL_OCR_MNN_ROOT} (set QUESEL_OCR_MNN_ROOT or -DQUESEL_OCR_MNN=OFF)")
+endif()
+
+set(QUESEL_OCR_SOURCES
+    src/util.cpp
+    src/config.cpp
+    src/options.cpp
+    src/detector.cpp
+    src/curved.cpp
+    src/recognizer.cpp
+    src/script_cls.cpp
+    src/orient_cls.cpp
+    src/ctc_align.cpp
+    src/ar_space.cpp
+    src/ar_lexicon.cpp
+    src/ar_crop.cpp
+    src/restack.cpp
+    src/lineseg.cpp
+    src/pipeline.cpp
+    src/jsonl.cpp
+    src/rec_lines.cpp)
+
+add_library(quesel_ocr STATIC ${QUESEL_OCR_SOURCES})
+target_include_directories(quesel_ocr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(quesel_ocr PUBLIC ncnn Threads::Threads)
+if(QUESEL_OCR_MNN)
+    target_include_directories(quesel_ocr PUBLIC "${QUESEL_OCR_MNN_ROOT}/include")
+    target_compile_definitions(quesel_ocr PUBLIC QUESEL_OCR_MNN=1)
+    target_link_libraries(quesel_ocr PUBLIC "${QUESEL_OCR_MNN_ROOT}/lib/libMNN.a")
+    if(QUESEL_OCR_ANDROID)
+        target_link_libraries(quesel_ocr PUBLIC log android dl)
+    endif()
+endif()
+if(QUESEL_OCR_TESS)
+    target_include_directories(quesel_ocr PUBLIC "${QUESEL_OCR_TESS_ROOT}/include")
+    target_compile_definitions(quesel_ocr PUBLIC QUESEL_OCR_TESS=1)
+    target_link_libraries(quesel_ocr PUBLIC
+        "${QUESEL_OCR_TESS_ROOT}/lib/libtesseract.a"
+        "${QUESEL_OCR_TESS_ROOT}/lib/libleptonica.a")
+    if(QUESEL_OCR_ANDROID)
+        target_link_libraries(quesel_ocr PUBLIC log)
+    else()
+        target_link_libraries(quesel_ocr PUBLIC ${CMAKE_DL_LIBS} m)
+    endif()
+endif()
+
+if(QUESEL_OCR_ANDROID)
+    if(NOT ANDROID_ABI)
+        set(ANDROID_ABI arm64-v8a)
+    endif()
+    # opencv-mobile ships a properly exported CMake package per ABI (including
+    # the Arm KleidiCV static libs that libopencv_core depends on).
+    set(ANDROID_NDK_ABI_NAME "${ANDROID_ABI}")
+    set(OpenCV_DIR "${QUESEL_OCR_OCV_ROOT}/jni")
+    find_package(OpenCV REQUIRED COMPONENTS core imgproc highgui)
+    target_include_directories(quesel_ocr PUBLIC "${QUESEL_OCR_OCV_ROOT}/jni/include")
+    target_link_libraries(quesel_ocr PUBLIC ${OpenCV_LIBS})
+    target_compile_definitions(quesel_ocr PUBLIC QUESEL_OCR_ANDROID=1)
+    add_compile_options(-O3 -fopenmp)
+    option(QUESEL_OCR_STRIP "strip the Android executable" ON)
+    add_link_options(-fopenmp -static-openmp)
+    if(QUESEL_OCR_STRIP)
+        add_link_options(-s)
+    endif()
+else()
+    find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
+    target_include_directories(quesel_ocr PUBLIC ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(quesel_ocr PUBLIC ${OpenCV_LIBS} dl m)
+endif()
+
+add_executable(quesel_ocr_cli src/cli.cpp)
+target_link_libraries(quesel_ocr_cli PRIVATE quesel_ocr)
+
+if(NOT QUESEL_OCR_ANDROID)
+    enable_testing()
+    add_executable(test_ctc_align tests/test_ctc_align.cpp)
+    target_link_libraries(test_ctc_align PRIVATE quesel_ocr)
+    target_include_directories(test_ctc_align PRIVATE src)
+    add_test(NAME ctc_align COMMAND test_ctc_align)
+    add_executable(test_options tests/test_options.cpp)
+    target_link_libraries(test_options PRIVATE quesel_ocr)
+    target_include_directories(test_options PRIVATE src)
+    add_test(NAME options COMMAND test_options)
+    add_executable(test_ar_space tests/test_ar_space.cpp)
+    target_link_libraries(test_ar_space PRIVATE quesel_ocr)
+    target_include_directories(test_ar_space PRIVATE src)
+    add_test(NAME ar_space COMMAND test_ar_space)
+    add_executable(test_bounded_pool tests/test_bounded_pool.cpp)
+    target_link_libraries(test_bounded_pool PRIVATE quesel_ocr)
+    target_include_directories(test_bounded_pool PRIVATE src)
+    add_test(NAME bounded_pool COMMAND test_bounded_pool)
+endif()

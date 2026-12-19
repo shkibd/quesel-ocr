@@ -1,0 +1,1256 @@
+{
+ "format": 1,
+ "version": "2026.12.19",
+ "release_tag": "models-2026.12.19",
+ "engine_commit": "89a277d",
+ "url_template": "https://github.com/{owner}/{repo}/releases/download/{release_tag}/{archive}",
+ "default_profile": "best",
+ "profiles_archive": {
+  "archive": "profiles.zip",
+  "archive_size": 3348,
+  "archive_sha256": "36938ecdc09c035abd3188286a3b912539496b1131a5fee24d6be81a810e900e"
+ },
+ "profiles": {
+  "fast": {
+   "file": "engine/profiles/fast.txt",
+   "sha256": "e5777a19a1be6e3fd4da6cd9cfe9568d21d8fe34078f990d2fefc5a9be767b2e",
+   "models": [
+    "ckb28_rec",
+    "lex_ar_v1",
+    "lex_ckb_v1",
+    "script_cls_v2",
+    "script_cls_v4",
+    "tess/armenian",
+    "tess/bengali",
+    "tess/ethiopic",
+    "tess/georgian",
+    "tess/gujarati",
+    "tess/gurmukhi",
+    "tess/hebrew",
+    "tess/kannada",
+    "tess/khmer",
+    "tess/lao",
+    "tess/malayalam",
+    "tess/myanmar",
+    "tess/oriya",
+    "tess/sinhala",
+    "tess/tamil",
+    "tess/telugu",
+    "tess/tibetan",
+    "v5_packs_ip/ocr-arabic",
+    "v5_packs_ip/ocr-cyrillic",
+    "v5_packs_ip/ocr-devanagari",
+    "v5_packs_ip/ocr-greek",
+    "v5_packs_ip/ocr-korean",
+    "v5_packs_ip/ocr-latin",
+    "v5_packs_ip/ocr-thai",
+    "v6_small_rec_fg",
+    "v6_tiny_det_fg",
+    "v6_tiny_rec_fg"
+   ],
+   "download_size": 139412207
+  },
+  "best": {
+   "file": "engine/profiles/best.txt",
+   "sha256": "b866a03366b3938d02c25a7e76efd73c2aeb2703289c2f350a6fc873447fa237",
+   "models": [
+    "ckb28_rec",
+    "lex_ar_v1",
+    "lex_ckb_v1",
+    "script_cls_v2",
+    "script_cls_v4",
+    "tess/armenian",
+    "tess/bengali",
+    "tess/ethiopic",
+    "tess/georgian",
+    "tess/gujarati",
+    "tess/gurmukhi",
+    "tess/hebrew",
+    "tess/kannada",
+    "tess/khmer",
+    "tess/lao",
+    "tess/malayalam",
+    "tess/myanmar",
+    "tess/oriya",
+    "tess/sinhala",
+    "tess/tamil",
+    "tess/telugu",
+    "tess/tibetan",
+    "textline_ori_x025",
+    "v5_packs_ip/ocr-arabic",
+    "v5_packs_ip/ocr-cyrillic",
+    "v5_packs_ip/ocr-devanagari",
+    "v5_packs_ip/ocr-greek",
+    "v5_packs_ip/ocr-korean",
+    "v5_packs_ip/ocr-latin",
+    "v5_packs_ip/ocr-thai",
+    "v6_small_rec_fg",
+    "v6_tiny_det_fg",
+    "v6_tiny_rec_fg"
+   ],
+   "download_size": 140325292
+  },
+  "accurate": {
+   "file": "engine/profiles/accurate.txt",
+   "sha256": "f1c93158174cba48a43b12de969f379b217c9a7ea0aa30006cfc517e0ceadca2",
+   "models": [
+    "ckb28_rec",
+    "lex_ar_v1",
+    "lex_ckb_v1",
+    "script_cls_v2",
+    "script_cls_v4",
+    "tess/armenian",
+    "tess/bengali",
+    "tess/ethiopic",
+    "tess/georgian",
+    "tess/gujarati",
+    "tess/gurmukhi",
+    "tess/hebrew",
+    "tess/kannada",
+    "tess/khmer",
+    "tess/lao",
+    "tess/malayalam",
+    "tess/myanmar",
+    "tess/oriya",
+    "tess/sinhala",
+    "tess/tamil",
+    "tess/telugu",
+    "tess/tibetan",
+    "textline_ori_x025",
+    "v5_packs_ip/ocr-arabic",
+    "v5_packs_ip/ocr-cyrillic",
+    "v5_packs_ip/ocr-devanagari",
+    "v5_packs_ip/ocr-greek",
+    "v5_packs_ip/ocr-korean",
+    "v5_packs_ip/ocr-latin",
+    "v5_packs_ip/ocr-thai",
+    "v6_small_det_fg",
+    "v6_small_rec_fg",
+    "v6_tiny_det_fg",
+    "v6_tiny_rec_fg"
+   ],
+   "download_size": 147874181
+  }
+ },
+ "models": [
+  {
+   "name": "ckb28_rec",
+   "archive": "ckb28_rec.zip",
+   "archive_size": 7307286,
+   "archive_sha256": "cb72378f79ee72aa296a7b87a32d4c6fc4c8fe7cd0cc46b64a6df2ef23f1ccb0",
+   "unpacked_size": 7927320,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Sorani Kurdish reader, used on pages decided to be Kurdish",
+   "licence": "Apache-2.0",
+   "source": "quesel-ocr, fine-tuned from PaddleOCR PP-OCRv5 mobile Arabic recogniser (Apache-2.0) on synthetic lines: Wikipedia ckb/ar text (CC BY-SA 4.0, Wikimedia Foundation / Wikipedia contributors) rendered with Google Fonts families (SIL OFL 1.1)",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 170,
+     "sha256": "ce9cc136f29fb0bfdcfe5eccce5332ab7a99ccf76c99a9bd87528ac8216f76bc"
+    },
+    {
+     "path": "dict.txt",
+     "size": 2369,
+     "sha256": "7f92f7dbb9b75a4787a83bfb4f6d14a8ab515525130c9d40a9036f61cf6999e9"
+    },
+    {
+     "path": "rec.bin",
+     "size": 7906404,
+     "sha256": "8b71bf2d9e34eb854cf41188ce4d7f0019bffdd85bc6b345978d891345a35bd8"
+    },
+    {
+     "path": "rec.param",
+     "size": 12212,
+     "sha256": "44b68b0cd3c3620366d5155310b8c38e18980033761ab1fbfd77a92c4a4ab2b9"
+    },
+    {
+     "path": "rec.yml",
+     "size": 6165,
+     "sha256": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6"
+    }
+   ]
+  },
+  {
+   "name": "lex_ar_v1",
+   "archive": "lex_ar_v1.zip",
+   "archive_size": 1617938,
+   "archive_sha256": "a34400f32f2e49b8002a559183c083412b0c75fcc8c267071ba300a2db85d3ec",
+   "unpacked_size": 3759563,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Arabic word table: Arabic-script word spacing and the Kurdish page decision",
+   "licence": "CC0-1.0",
+   "source": "quesel-ocr, word and word-pair counts from the HPLT 2.0 cleaned Arabic data (CC0 1.0, https://hplt-project.org)",
+   "files": [
+    {
+     "path": "lex.bin",
+     "size": 3759563,
+     "sha256": "549d949cfd25db0405f3aad834062db7d6b2f42846476395aee9b4972bbe2a15"
+    }
+   ]
+  },
+  {
+   "name": "lex_ckb_v1",
+   "archive": "lex_ckb_v1.zip",
+   "archive_size": 789882,
+   "archive_sha256": "89122585ab693360cdb43f8cb022ddc23673349d157ddaa79b625d845d296cea",
+   "unpacked_size": 1941166,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Sorani Kurdish word table: Kurdish page decision",
+   "licence": "CC0-1.0",
+   "source": "quesel-ocr, word and word-pair counts from the HPLT 2.0 cleaned Sorani data (CC0 1.0, https://hplt-project.org)",
+   "files": [
+    {
+     "path": "lex.bin",
+     "size": 1941166,
+     "sha256": "995078b66ebf23e7a0dcc8e21336b7910216adbf3f25b588e9caf9b3c0c14914"
+    }
+   ]
+  },
+  {
+   "name": "script_cls_v2",
+   "archive": "script_cls_v2.zip",
+   "archive_size": 238284,
+   "archive_sha256": "e558c40034ef5840ef0ab0acddde6937d79721d7be78a296566502dd6c8a6a96",
+   "unpacked_size": 252360,
+   "required": true,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "script classifier for each line (Latin, Han/kana, Hangul, Cyrillic, Arabic, Greek, Thai, Devanagari, symbols)",
+   "licence": "Apache-2.0",
+   "source": "quesel-ocr, new model trained on synthetic crops: Tatoeba sentences (CC BY 2.0 FR, https://tatoeba.org) rendered with Noto fonts (SIL OFL 1.1)",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 187,
+     "sha256": "093bb5b003bf97992204032608bb40fbe7dba00067ea44fe8ceeba3331ee0623"
+    },
+    {
+     "path": "classes.txt",
+     "size": 73,
+     "sha256": "f84b77ac9712b262a84f75f1c2734cf769f8a1d027c2c3c4150b045e1945e5ea"
+    },
+    {
+     "path": "script_cls.ncnn.bin",
+     "size": 250432,
+     "sha256": "f7ddc426e4a037f8eb6ac09636d88c4540beda15e92fb2d49e7295874f19029a"
+    },
+    {
+     "path": "script_cls.ncnn.param",
+     "size": 1668,
+     "sha256": "de1879c20685a0ee03f9063477187334cef408cc9c5fc7c87f2159f36b388952"
+    }
+   ]
+  },
+  {
+   "name": "script_cls_v4",
+   "archive": "script_cls_v4.zip",
+   "archive_size": 358531,
+   "archive_sha256": "7232b151ec840b737b48897fa5ab50a08f3f9e152db92eec0a096890ace6d83d",
+   "unpacked_size": 382101,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "second script classifier for 17 more scripts (Armenian ... Tibetan), routes lines to the Tesseract readers",
+   "licence": "Apache-2.0",
+   "source": "quesel-ocr, new model trained on synthetic multi-script pages: Tatoeba sentences (CC BY 2.0 FR) rendered with Noto fonts (SIL OFL 1.1), cropped by the engine's own detector",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 318,
+     "sha256": "fe9fa6c91ccf5ca23ecdec681a973adebc5eb65f27061e6b853af6f98daa1f44"
+    },
+    {
+     "path": "classes.txt",
+     "size": 204,
+     "sha256": "c3b4feeeb933442b8d553db25ad81b879240ea9ff0581cf31eb16c30653f7d48"
+    },
+    {
+     "path": "script_cls.ncnn.bin",
+     "size": 379908,
+     "sha256": "f3137693b837d3bec5ae536789a218c2753b78f2547c248a3ec06330816984ce"
+    },
+    {
+     "path": "script_cls.ncnn.param",
+     "size": 1671,
+     "sha256": "f6e6c03ee0f1cfdae38ec7b0eb9165ba65d4e7108259e5f64d76a122c8e2d6f3"
+    }
+   ]
+  },
+  {
+   "name": "tess/armenian",
+   "archive": "tess__armenian.zip",
+   "archive_size": 3838409,
+   "archive_sha256": "7aa658e797cc83c919184fda16b0eb534898c2bbb05a8ccbec60399cfa6bd4cf",
+   "unpacked_size": 7879918,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Armenian lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Armenian.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Armenian.traineddata",
+     "size": 7879909,
+     "sha256": "e94e3cfcb79dc6bc24b819ce01340b690f2aabe4c5ac295545ae1bca5d7472f4"
+    },
+    {
+     "path": "tess.txt",
+     "size": 9,
+     "sha256": "def21114db43ab1126025e1e38a63ca5fd547cb344d143db69b7438f8c2b38db"
+    }
+   ]
+  },
+  {
+   "name": "tess/bengali",
+   "archive": "tess__bengali.zip",
+   "archive_size": 2957328,
+   "archive_sha256": "653f6cfd188398a11e1a50a5ba6306bbf9fe89f01fae0bbf00b5f1a96944d767",
+   "unpacked_size": 5712250,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Bengali lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Bengali.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Bengali.traineddata",
+     "size": 5712242,
+     "sha256": "d04c2064bd0ffcd18488c4048d40d88ab056185f3462c2337b52f9e6c51158e5"
+    },
+    {
+     "path": "tess.txt",
+     "size": 8,
+     "sha256": "5d61633fb2dc6d854e81bc792b3e5d197b841495184c5e684364834e13d13266"
+    }
+   ]
+  },
+  {
+   "name": "tess/ethiopic",
+   "archive": "tess__ethiopic.zip",
+   "archive_size": 3955580,
+   "archive_sha256": "457d4331a0188cc5d1234406a9d46a8420e6eaddf85f4cfc250bcaece821f843",
+   "unpacked_size": 9074425,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Ethiopic lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Ethiopic.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Ethiopic.traineddata",
+     "size": 9074416,
+     "sha256": "4856c53285f9dd28dd130228316cdd506a5172505c99f367d63d84e6467c15f4"
+    },
+    {
+     "path": "tess.txt",
+     "size": 9,
+     "sha256": "8959eaac496190365ad928ffc783bd0b5d0d7e84563b37a8ac6564ea62aa0664"
+    }
+   ]
+  },
+  {
+   "name": "tess/georgian",
+   "archive": "tess__georgian.zip",
+   "archive_size": 3464574,
+   "archive_sha256": "46ff796c0df11fca3716523214f4fb9a4e30756cf9e7ea71e44e6e9e6fe4db90",
+   "unpacked_size": 6949874,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Georgian lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Georgian.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Georgian.traineddata",
+     "size": 6949865,
+     "sha256": "8da5cc7e2af2c8da04d126ab1f2604904305e548bc3fc20d3c0bae6d519ca013"
+    },
+    {
+     "path": "tess.txt",
+     "size": 9,
+     "sha256": "f9905533f96b90f5408d315784625c1a5a367b86041bb94333a4aeaf22e37acb"
+    }
+   ]
+  },
+  {
+   "name": "tess/gujarati",
+   "archive": "tess__gujarati.zip",
+   "archive_size": 2308726,
+   "archive_sha256": "917a052ce74a6c2e89215457dc3fafab40a94534151f76a54ca54195eb20341b",
+   "unpacked_size": 5017109,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Gujarati lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Gujarati.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Gujarati.traineddata",
+     "size": 5017100,
+     "sha256": "94643022c1dc06a6b1a96f7dbc3bcc77f455b38e6843cc115a4c9c460b0b32aa"
+    },
+    {
+     "path": "tess.txt",
+     "size": 9,
+     "sha256": "35d1f3db6d625b1e3ca29728c667c5fea499754bb1bbb7fa5c703f66e5a801fd"
+    }
+   ]
+  },
+  {
+   "name": "tess/gurmukhi",
+   "archive": "tess__gurmukhi.zip",
+   "archive_size": 1988212,
+   "archive_sha256": "f5f2cba2111a2724cdc31e150123c4fb052ff32d4d9933284da9af6dd9a559b1",
+   "unpacked_size": 4213606,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Gurmukhi lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Gurmukhi.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Gurmukhi.traineddata",
+     "size": 4213597,
+     "sha256": "34c36da0fc59198f009ebbe8646708255fa3ca2553e62645a7b584cbceca8b24"
+    },
+    {
+     "path": "tess.txt",
+     "size": 9,
+     "sha256": "8b7fe4a3a56c987c4aa4e91af55ee28f0ea83ba25c6f9c6295d57f811a7a9676"
+    }
+   ]
+  },
+  {
+   "name": "tess/hebrew",
+   "archive": "tess__hebrew.zip",
+   "archive_size": 2231108,
+   "archive_sha256": "18e06b46f72454eb199f1fbcea2e31d8dfebdc5fd94e1b7a6e1033b8a0eeb43e",
+   "unpacked_size": 4866344,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Hebrew lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Hebrew.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Hebrew.traineddata",
+     "size": 4866337,
+     "sha256": "4f4f3405404a61e21e5c16316ed5c3052ddb3572a75e0b3dc3fe118b12dea76e"
+    },
+    {
+     "path": "tess.txt",
+     "size": 7,
+     "sha256": "4d54478b5900d9f47685acb67a374dd9d1e6f5c43c02a1729e327d37f67f6785"
+    }
+   ]
+  },
+  {
+   "name": "tess/kannada",
+   "archive": "tess__kannada.zip",
+   "archive_size": 3169188,
+   "archive_sha256": "a2f016c7e04b935065cddf0ed3f131e3d51a396018fc58da5bb976f84b3fa413",
+   "unpacked_size": 6777799,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Kannada lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Kannada.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Kannada.traineddata",
+     "size": 6777791,
+     "sha256": "1252172cbbe99d27e5e52009a0e79444d555329b82e0b88d6e1f2a601a1b7d86"
+    },
+    {
+     "path": "tess.txt",
+     "size": 8,
+     "sha256": "c5088765dc482cb2e56b93c9dc747b58e99053bd8f903ba0b1003d6ee299dc99"
+    }
+   ]
+  },
+  {
+   "name": "tess/khmer",
+   "archive": "tess__khmer.zip",
+   "archive_size": 2131261,
+   "archive_sha256": "5255edd912d9522f6fde0f58e0a0e1b04e329d08bb2a8434dd7f9dbab238e6bb",
+   "unpacked_size": 4476371,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Khmer lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Khmer.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Khmer.traineddata",
+     "size": 4476365,
+     "sha256": "330366535d1155974af0f99630df3060c9a98c657b1e4b29f458125f1d10e44a"
+    },
+    {
+     "path": "tess.txt",
+     "size": 6,
+     "sha256": "677cdd197d2fd97e7a333a2fac6ff092389efb0f3cf58e428e7d07ae8a66fffb"
+    }
+   ]
+  },
+  {
+   "name": "tess/lao",
+   "archive": "tess__lao.zip",
+   "archive_size": 4829947,
+   "archive_sha256": "ba7a188ed93c4814cb33d2b63c6d0204b68bf4f3d85e708b6f8c78fe97c9c627",
+   "unpacked_size": 10103941,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Lao lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Lao.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Lao.traineddata",
+     "size": 10103937,
+     "sha256": "6bdca344c3ed9ecf405e2f8b5eb0af9832c1de7d92af2f4891867549c1d1fb63"
+    },
+    {
+     "path": "tess.txt",
+     "size": 4,
+     "sha256": "7f2e267a2d4e325c6e9c036232264d4921ac0cb3838bcd1ec6ff7d82a7ea1c60"
+    }
+   ]
+  },
+  {
+   "name": "tess/malayalam",
+   "archive": "tess__malayalam.zip",
+   "archive_size": 3887284,
+   "archive_sha256": "241b28ceaf03e44e975434e0efa7d36ef77a9e45a431d0aa032897028f7629da",
+   "unpacked_size": 9007312,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Malayalam lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Malayalam.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Malayalam.traineddata",
+     "size": 9007302,
+     "sha256": "822ad7ed9fb2eba0b0da5c788ed8710eba651d91777fc659ce0d700cfb99be06"
+    },
+    {
+     "path": "tess.txt",
+     "size": 10,
+     "sha256": "2af51ed338993b58b3f45d5367e38ff46b30b8a2eaf24fbbdb6aafac79c96cb5"
+    }
+   ]
+  },
+  {
+   "name": "tess/myanmar",
+   "archive": "tess__myanmar.zip",
+   "archive_size": 3965696,
+   "archive_sha256": "ae83f60309084bf7325a9f3f4c277f2a354236274be8d766f581d2d8782de7d3",
+   "unpacked_size": 7840497,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Myanmar lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Myanmar.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Myanmar.traineddata",
+     "size": 7840489,
+     "sha256": "78f95e6033824b7c197a099e9fdef55e0742146619d822c9b8d81f933f2b27df"
+    },
+    {
+     "path": "tess.txt",
+     "size": 8,
+     "sha256": "37a02596fb444694ac85d0a3ee54f787aa5a4aa724bec84cc6cac633156200dc"
+    }
+   ]
+  },
+  {
+   "name": "tess/oriya",
+   "archive": "tess__oriya.zip",
+   "archive_size": 3232931,
+   "archive_sha256": "7b28b82cc0d56300efb833befdb38c0604fa323307a77280a48d43e1ec6945e6",
+   "unpacked_size": 5744935,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Oriya lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Oriya.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Oriya.traineddata",
+     "size": 5744929,
+     "sha256": "39fc17f9e30eee261ac08b2d9d3c82bf28e69cff7c38d0a3aea19f1023410ade"
+    },
+    {
+     "path": "tess.txt",
+     "size": 6,
+     "sha256": "4404c91b707aaf6a2af02eb24ee43bb32bd5b6931894dfafc95a79872831614e"
+    }
+   ]
+  },
+  {
+   "name": "tess/sinhala",
+   "archive": "tess__sinhala.zip",
+   "archive_size": 2232521,
+   "archive_sha256": "c9c2da76f2d07810b6de50acb3019dbb8b26db20f76396b937563934a4886556",
+   "unpacked_size": 4782585,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Sinhala lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Sinhala.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Sinhala.traineddata",
+     "size": 4782577,
+     "sha256": "ce202bfbdc65e677abd76f5349f4765296b3d2b01c87608f49154ad7fa12ec4a"
+    },
+    {
+     "path": "tess.txt",
+     "size": 8,
+     "sha256": "807e19a76c88764fc4e2236b13403c0f7cbcb16c8ec33abe4047ba66409f6c7e"
+    }
+   ]
+  },
+  {
+   "name": "tess/tamil",
+   "archive": "tess__tamil.zip",
+   "archive_size": 3192831,
+   "archive_sha256": "cd66b620adbc367fc2f97be09ec2ab3985c9df8e5923f15d6b49c4dffb840bf9",
+   "unpacked_size": 7089038,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Tamil lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Tamil.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Tamil.traineddata",
+     "size": 7089032,
+     "sha256": "6857e222c6977986915bd073f669c2cde33039dedde26603ed6be87b0a8d62bb"
+    },
+    {
+     "path": "tess.txt",
+     "size": 6,
+     "sha256": "4a454a81b3b266d6b74185b8f1f5e5b0237f68ffcb29656b2f9818b6ff910212"
+    }
+   ]
+  },
+  {
+   "name": "tess/telugu",
+   "archive": "tess__telugu.zip",
+   "archive_size": 2985813,
+   "archive_sha256": "79a91bb7f83006709ded2d00fb92ab1e4177fa61c6a66d17462bcb29976da4d5",
+   "unpacked_size": 6485181,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Telugu lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Telugu.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Telugu.traineddata",
+     "size": 6485174,
+     "sha256": "615dd18355098058d77a45ee3bacc5d36aca574880c1b6099011f2aca09f2d1c"
+    },
+    {
+     "path": "tess.txt",
+     "size": 7,
+     "sha256": "4ff435e43bef9186405a2c15b3db4adffd72ab8d5eb61192be0c169bb917d614"
+    }
+   ]
+  },
+  {
+   "name": "tess/tibetan",
+   "archive": "tess__tibetan.zip",
+   "archive_size": 2975209,
+   "archive_sha256": "d1ab854527e3840eea76fba72e9c9b05647ee914500191c0f3386937431680ad",
+   "unpacked_size": 5699539,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "Tesseract LSTM reader for Tibetan lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+   "licence": "Apache-2.0",
+   "source": "tessdata_fast Tibetan.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+   "files": [
+    {
+     "path": "Tibetan.traineddata",
+     "size": 5699531,
+     "sha256": "0c869d52597d5b03eb6f52c5d0c217514e883259ead05765c0329e5a536538ae"
+    },
+    {
+     "path": "tess.txt",
+     "size": 8,
+     "sha256": "6cdf4f119a5a6e81620bc054f24ff4519f901678c6646967c9fb133c279ce033"
+    }
+   ]
+  },
+  {
+   "name": "textline_ori_x025",
+   "archive": "textline_ori_x025.zip",
+   "archive_size": 913085,
+   "archive_sha256": "f8ce925ead9ca122724859568d99c9cf081437e7093739b3efee93658e060ae0",
+   "unpacked_size": 973315,
+   "required": false,
+   "profiles": [
+    "best",
+    "accurate"
+   ],
+   "purpose": "upside-down (180 degree) line check (best, accurate)",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-LCNet_x0_25_textline_ori (PaddlePaddle, Apache-2.0), converted to ncnn",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 202,
+     "sha256": "7a71f4270ee6a4095633cc1a83be5b71b8f83b0782efe0dcbe410d52b5fa1e17"
+    },
+    {
+     "path": "inference.yml",
+     "size": 736,
+     "sha256": "d9a0a3fc7c5c0ae416dbb565d63a32cb4692f05aee1bf7b677b9dd571adaa759"
+    },
+    {
+     "path": "orient.ncnn.bin",
+     "size": 965612,
+     "sha256": "f9d4151626e9fd3516adcd7b3f88f97cebfc8a441631d693f07f1832c20872f5"
+    },
+    {
+     "path": "orient.ncnn.param",
+     "size": 6765,
+     "sha256": "8fc3dd4aa501b62a83dcc0c5f03b7ff7527b53a601f19e84c1729d7155742c00"
+    }
+   ]
+  },
+  {
+   "name": "v5_packs_ip/ocr-arabic",
+   "archive": "v5_packs_ip__ocr-arabic.zip",
+   "archive_size": 7308968,
+   "archive_sha256": "1d43e7d62fcd172984e19019af3d0070d27eacff9200657317243e44f7237243",
+   "unpacked_size": 7927556,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "per-script reader for Arabic lines",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv5 mobile Arabic recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 170,
+     "sha256": "ce9cc136f29fb0bfdcfe5eccce5332ab7a99ccf76c99a9bd87528ac8216f76bc"
+    },
+    {
+     "path": "dict.txt",
+     "size": 2369,
+     "sha256": "7f92f7dbb9b75a4787a83bfb4f6d14a8ab515525130c9d40a9036f61cf6999e9"
+    },
+    {
+     "path": "rec.bin",
+     "size": 7906404,
+     "sha256": "4780bb73db974dcd968ae787ee6e5741ba149310a3df0765d9afc6cacbcdd4d2"
+    },
+    {
+     "path": "rec.param",
+     "size": 12448,
+     "sha256": "8dda95cd9fa3f6d33a30410fb6566a7e1add3c23a7eeeb9a2d59eb55bd9f34ac"
+    },
+    {
+     "path": "rec.yml",
+     "size": 6165,
+     "sha256": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6"
+    }
+   ]
+  },
+  {
+   "name": "v5_packs_ip/ocr-cyrillic",
+   "archive": "v5_packs_ip__ocr-cyrillic.zip",
+   "archive_size": 7275474,
+   "archive_sha256": "93494267ded613585e7674d509f5cf5ec417d705e147ae37762c641af7a163df",
+   "unpacked_size": 7813869,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "per-script reader for Cyrillic lines",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv5 mobile Cyrillic recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 120,
+     "sha256": "938edcdaeefbf5e1fbd32577c51bd88dae85f1e4748226ac0252411407bd3db0"
+    },
+    {
+     "path": "dict.txt",
+     "size": 1663,
+     "sha256": "3e95f1581557162870cacdba5af91a4c6be2890710d395b0c3c7578e7ee5e6eb"
+    },
+    {
+     "path": "rec.bin",
+     "size": 7795084,
+     "sha256": "f4cd6a8d131edcea702e79e4fddd5e9f342cb2dde37a913f8e46fd92ef4ee367"
+    },
+    {
+     "path": "rec.param",
+     "size": 12464,
+     "sha256": "a1449bd11de3fa6c18e999214cd3848b25ce3d95c9f67c45914c865d3f4378b8"
+    },
+    {
+     "path": "rec.yml",
+     "size": 4538,
+     "sha256": "025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a"
+    }
+   ]
+  },
+  {
+   "name": "v5_packs_ip/ocr-devanagari",
+   "archive": "v5_packs_ip__ocr-devanagari.zip",
+   "archive_size": 7228736,
+   "archive_sha256": "69dd06efb765eb2c32e987267f140a451a28a4dfe63cdc88eaba58b427db3156",
+   "unpacked_size": 7839322,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "per-script reader for Devanagari lines",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv5 mobile Devanagari recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 120,
+     "sha256": "d1130debd9c10a4562318bd8accd584a6e261dc01b6012e0a6823da4437f3b36"
+    },
+    {
+     "path": "dict.txt",
+     "size": 1943,
+     "sha256": "09c7440bfc5477e5c41052304b6b185aff8c4a5e8b2b4c23c1c706f6fe1ee9fc"
+    },
+    {
+     "path": "rec.bin",
+     "size": 7819768,
+     "sha256": "33879b7a00d5847406d4bdf1ddc1f0b68a648e6fcc9993f0ad55ce1d321cac84"
+    },
+    {
+     "path": "rec.param",
+     "size": 12464,
+     "sha256": "420ff4062b8e616cb5833b5fc813c7641590e0389eed09a856b60766a46ecfed"
+    },
+    {
+     "path": "rec.yml",
+     "size": 5027,
+     "sha256": "9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54"
+    }
+   ]
+  },
+  {
+   "name": "v5_packs_ip/ocr-greek",
+   "archive": "v5_packs_ip__ocr-greek.zip",
+   "archive_size": 7183412,
+   "archive_sha256": "116ca3dcbbd2003532d76afaae5f0cb018ec800085c0d09f242a8980f6bcbac2",
+   "unpacked_size": 7733204,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "per-script reader for Greek lines",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv5 mobile Greek recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 120,
+     "sha256": "6bd8df5d32cf48ed7f1fa4f4275763e7d1619a77b9481d32fe6d1c8fa1b73c84"
+    },
+    {
+     "path": "dict.txt",
+     "size": 1103,
+     "sha256": "31defc62c0c3ad3674a82da6192226a2ba98ef4ff014a7045cb88d59f9c3de31"
+    },
+    {
+     "path": "rec.bin",
+     "size": 7716192,
+     "sha256": "a3191739f25f50f470f3c5eac032c27c9ca3bce69d08673a72c80ff7f9d252b2"
+    },
+    {
+     "path": "rec.param",
+     "size": 12472,
+     "sha256": "2499d9f9f26da16a7993b0f29b8d6f1ed9ead9edca5e9c1ae0cf3fbb644ff8f2"
+    },
+    {
+     "path": "rec.yml",
+     "size": 3317,
+     "sha256": "17d85b2fe2d2f24cd4ab07bcbc33e0c126859b956ced36e281dc65e2d0c1f0bf"
+    }
+   ]
+  },
+  {
+   "name": "v5_packs_ip/ocr-korean",
+   "archive": "v5_packs_ip__ocr-korean.zip",
+   "archive_size": 8099438,
+   "archive_sha256": "beb8e714e9dbb19b33c5cde5076e00345dd276b02cade7b09ac9f412bc3e8645",
+   "unpacked_size": 13482309,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "per-script reader for Korean lines",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv5 mobile Korean recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 122,
+     "sha256": "2291214dc7f42cd814500c37312cc7d813eaa52e07528821622243c5a16b7407"
+    },
+    {
+     "path": "dict.txt",
+     "size": 47451,
+     "sha256": "a88071c68c01707489baa79ebe0405b7beb5cca229f4fc94cc3ef992328802d7"
+    },
+    {
+     "path": "rec.bin",
+     "size": 13326236,
+     "sha256": "14cac4b33d5b163b3d25436ff9ae7c620744372164fa14b0675a7502eb75dfba"
+    },
+    {
+     "path": "rec.param",
+     "size": 12461,
+     "sha256": "79f2f62ef84dfb191932a3b699882121180ecf7a1f37d506424ff77012333ebe"
+    },
+    {
+     "path": "rec.yml",
+     "size": 96039,
+     "sha256": "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998"
+    }
+   ]
+  },
+  {
+   "name": "v5_packs_ip/ocr-latin",
+   "archive": "v5_packs_ip__ocr-latin.zip",
+   "archive_size": 7293282,
+   "archive_sha256": "ae38e6b201134fcc7f50a66e37bd59d2cdbe16cfea39f4fffc1820e68e4a90b5",
+   "unpacked_size": 7971490,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "per-script reader for Latin lines",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv5 mobile Latin recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 120,
+     "sha256": "9d271db88ad1dab460dbde74fe83f4a717cca770c09268bc995c0522fa890874"
+    },
+    {
+     "path": "dict.txt",
+     "size": 2616,
+     "sha256": "ccbcc45730b3fbbd9050c5bc74db6a99067141ef1035e3d14889a84a6b9b1aff"
+    },
+    {
+     "path": "rec.bin",
+     "size": 7949480,
+     "sha256": "49df8536bd1caf3240ae035623964d589d97e013c7e133064373f16a4643bc6e"
+    },
+    {
+     "path": "rec.param",
+     "size": 12457,
+     "sha256": "4e0818dc8c9707071502893b2ef190c8491f63d20ddcf9709e72ef80b51b7922"
+    },
+    {
+     "path": "rec.yml",
+     "size": 6817,
+     "sha256": "0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84"
+    }
+   ]
+  },
+  {
+   "name": "v5_packs_ip/ocr-thai",
+   "archive": "v5_packs_ip__ocr-thai.zip",
+   "archive_size": 7249843,
+   "archive_sha256": "669e357149a196ff51e22467ab40243a6b594ef41bd2e768922bb33a49a1097f",
+   "unpacked_size": 7817469,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "per-script reader for Thai lines",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv5 mobile Thai recogniser (PaddlePaddle, Apache-2.0), ncnn conversion",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 120,
+     "sha256": "6d3941d0729082028c8b22ec4fb72d9d327b27892ad12c9faa2bfc161efe3af0"
+    },
+    {
+     "path": "dict.txt",
+     "size": 1767,
+     "sha256": "57f5406f94bb6688fb7077f7be65f08bbd71cecf48c01ea26c522cb5c4836b7a"
+    },
+    {
+     "path": "rec.bin",
+     "size": 7798472,
+     "sha256": "92fcbfca916abee8ffd9a22814bbbeddac099086217254c63c237cbbe19acd3a"
+    },
+    {
+     "path": "rec.param",
+     "size": 12443,
+     "sha256": "b8ddfc184355d0610ce4349b1e2910f31c0300526358da89f22f43fe6a2faa9a"
+    },
+    {
+     "path": "rec.yml",
+     "size": 4667,
+     "sha256": "f6ba7fefc38ca1ff398ddafa75d67d16e0b3757c4e6c833adffee98a981766c9"
+    }
+   ]
+  },
+  {
+   "name": "v6_small_det_fg",
+   "archive": "v6_small_det_fg.zip",
+   "archive_size": 7548889,
+   "archive_sha256": "cf91a1beebbafe18ddb5a0adc6fb2012e12e8924aa04e064ed84e44160b2113f",
+   "unpacked_size": 9832814,
+   "required": false,
+   "profiles": [
+    "accurate"
+   ],
+   "purpose": "larger detector for photos (accurate profile only)",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv6 small detector (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 146,
+     "sha256": "2419941cab7db49b61a8dc18bb0afed3238a93073b8beff38702f50a3be6bb2d"
+    },
+    {
+     "path": "det.ncnn.bin",
+     "size": 9813748,
+     "sha256": "720620c709ae18566e037f5ac086075553118c91fa2d289af405060e7d047357"
+    },
+    {
+     "path": "det.ncnn.param",
+     "size": 18920,
+     "sha256": "f395ce9af471b37bcae598c151df3f22002eb570e8418849895e8abdda9b6921"
+    }
+   ]
+  },
+  {
+   "name": "v6_small_rec_fg",
+   "archive": "v6_small_rec_fg.zip",
+   "archive_size": 18410559,
+   "archive_sha256": "bd6e2126a09273f6e6fb72305c34f207f67e8ffe900cf9017264fa655bd324a5",
+   "unpacked_size": 21155422,
+   "required": false,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "larger reader: Japanese kana pages and re-reads of low-confidence lines (best, accurate)",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv6 small recogniser (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 78,
+     "sha256": "a6b1e0c1d0b5318f5f98dd999819bffcec38f51c898aa574580802fe6007ad34"
+    },
+    {
+     "path": "dict.txt",
+     "size": 74947,
+     "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+    },
+    {
+     "path": "rec.ncnn.bin",
+     "size": 21066500,
+     "sha256": "40f8afb7b9d835e8f5b7d03bd08d74d0f762b27999d05ffdf4644c1c4b24f798"
+    },
+    {
+     "path": "rec.ncnn.param",
+     "size": 13897,
+     "sha256": "038411cb0378b650c908bfbb4a7afffc8add1239b8b587bc87e79e151ce3493b"
+    }
+   ]
+  },
+  {
+   "name": "v6_tiny_det_fg",
+   "archive": "v6_tiny_det_fg.zip",
+   "archive_size": 1593928,
+   "archive_sha256": "7507f9a826cc553d4a07ebd4a1a7a5a69314233cfc9beeecfe4762a3d6406d51",
+   "unpacked_size": 1732957,
+   "required": true,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "text line detector (all profiles)",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv6 tiny detector (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 145,
+     "sha256": "307ab0a85e09bfae43dab05f81facd55069e4553f4aa8c3c80c9f7219b08673c"
+    },
+    {
+     "path": "det.ncnn.bin",
+     "size": 1713956,
+     "sha256": "9dc49021a5a3b53eeec0e9d68392f07eaff871ae3de36346e7bac5d21d0d749a"
+    },
+    {
+     "path": "det.ncnn.param",
+     "size": 18856,
+     "sha256": "52347b0750235a2d56a1464fb9bf9addba2c11aac3c99c3d2bab62fa4eb90f24"
+    }
+   ]
+  },
+  {
+   "name": "v6_tiny_rec_fg",
+   "archive": "v6_tiny_rec_fg.zip",
+   "archive_size": 4110028,
+   "archive_sha256": "c802af0be3dceadbe4711047c779528b4e42988de2d5124172aeae00cd5925be",
+   "unpacked_size": 4452350,
+   "required": true,
+   "profiles": [
+    "fast",
+    "best",
+    "accurate"
+   ],
+   "purpose": "base line reader: Latin, Chinese, Japanese kanji, digits (all profiles)",
+   "licence": "Apache-2.0",
+   "source": "PaddleOCR PP-OCRv6 tiny recogniser (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
+   "files": [
+    {
+     "path": "cfg.txt",
+     "size": 77,
+     "sha256": "10f9e11f3a90ffaa4bb4f0924fa3c60c098363c68c5ea94a63750d38ddbf0647"
+    },
+    {
+     "path": "dict.txt",
+     "size": 27156,
+     "sha256": "c5cbe34ef40c29c4df07ed012bf96569cb69a2d2a01a07027e9f13cb832bd9cd"
+    },
+    {
+     "path": "rec.ncnn.bin",
+     "size": 4417276,
+     "sha256": "c33d959c5eb3937eed6039ee5080734c83639399ddf5acfed2ee4feaabcdd919"
+    },
+    {
+     "path": "rec.ncnn.param",
+     "size": 7841,
+     "sha256": "2a64e7e774b99084c369e0be5a82b639def0e8add13ef7934b6cf929cf61f2f1"
+    }
+   ]
+  }
+ ]
+}
