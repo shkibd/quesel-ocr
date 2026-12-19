@@ -141,7 +141,7 @@ each one, and whether it is required. `models/README.md` describes the format an
 download steps an app should follow; `scripts/fetch_models.py` is a working reference:
 
 ```sh
-scripts/fetch_models.py --repo OWNER/REPO --profile best --out models
+scripts/fetch_models.py --repo shkibd/quesel-ocr --profile best --out models
 ```
 
 A typical app flow: download the required archives (detector, base reader, script classifier,

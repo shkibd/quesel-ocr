@@ -23,7 +23,7 @@ photos and memes.
 scripts/fetch_deps.sh                 # ncnn + opencv-mobile (add --tess for Tesseract)
 engine/build_host.sh                  # test CLI + unit tests (needs a system OpenCV)
 engine/build_android.sh               # arm64-v8a CLI and libquesel_ocr.a (needs the Android NDK)
-scripts/fetch_models.py --repo OWNER/REPO --profile best --out models
+scripts/fetch_models.py --repo shkibd/quesel-ocr --profile best --out models
 engine/build-host/quesel_ocr_cli --images path/to/images --out results.jsonl \
     --profile engine/profiles/best.txt --model-root models
 ```

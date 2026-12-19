@@ -7,7 +7,7 @@ into MODEL_ROOT/<name>/. Archives already unpacked with matching hashes are skip
 the reference for the app's own downloader (format: models/README.md).
 
 Usage:
-  scripts/fetch_models.py --repo OWNER/REPO --profile best --out models_dl
+  scripts/fetch_models.py --repo shkibd/quesel-ocr --profile best --out models_dl
   scripts/fetch_models.py --base-url /path/to/release/dir --profile all --out models_dl
 Then: quesel_ocr_cli --profile engine/profiles/best.txt --model-root models_dl ...
 """

@@ -47,7 +47,8 @@ ignores both.
 2. Pick the profile (`best` by default, `fast` on weak phones) and take its `models` list.
 3. For each directory, required ones first: skip it when every file in `files` exists with the
    listed size (and, once after download, sha256). Otherwise download
-   `url_template` with `owner`, `repo`, `release_tag` and `archive` filled in, check
+   `url_template` with `owner`, `repo` (`shkibd`, `quesel-ocr`), `release_tag` and
+   `archive` filled in, check
    `archive_size` and `archive_sha256`, unpack into a temporary directory next to the target,
    check every file's size and sha256, then rename it to `<model root>/<name>`.
 4. Start the engine once the required directories are present
