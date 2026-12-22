@@ -28,7 +28,7 @@ An app that links the engine must carry these libraries' notices.
 | lang_route_v3 | Apache-2.0 | new word table, see below | new data |
 | ckb28_rec | Apache-2.0 | fine-tuned from the PaddleOCR PP-OCRv5 mobile Arabic recogniser | new weights, see below |
 | script_cls_v2, script_cls_v4 | Apache-2.0 | trained for quesel-ocr | new models, see below |
-| lex_ar_v1, lex_ckb_v1 | CC0-1.0 | built for quesel-ocr from HPLT 2.0 | new data, see below |
+| lex_ar_v1, lex_ckb_v1, word_table_v1 | CC0-1.0 | built for quesel-ocr from HPLT 2.0 | new data, see below |
 
 Data used to train or build the new models (not redistributed):
 

@@ -31,6 +31,8 @@
 --screen-blocks 1000
 --screen-block-max-ratio 1.0
 --screen-block-photo 1
+# Text-like regions left without a box are detected again larger (docs/MODEL-CHANGES.md, "Missed text")
+--screen-ink 8
 
 # readers per script
 --rec v6_tiny_rec_fg
@@ -103,6 +105,8 @@
 --cascade-revive-conf 0.95
 --cascade-gate any
 --cascade-minp-below 0.5752380
+# no second reading of lines made of common words whose characters are all sure
+--word-sure 0.5
 --tta-below 0.9
 --tta-variants rot180
 --tta-gate margin
@@ -118,6 +122,10 @@
 --split-gaps 1
 --prune-edges 1
 --rejoin-frags 1
+
+# word table (docs/MODEL-CHANGES.md, "Word table"): puts back spaces the reader dropped and
+# replaces unknown words by known ones the reader nearly chose; costs no extra network time
+--word-table word_table_v1
 
 # Arabic-script word spacing (ar33): space-only corrector with the HPLT Arabic
 # word table

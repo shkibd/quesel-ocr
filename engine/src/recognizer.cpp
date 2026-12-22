@@ -25,6 +25,12 @@
 #include <unistd.h>
 #endif
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
 #include <allocator.h>
 #include <net.h>
 
@@ -780,6 +786,79 @@ void spell_text(bool rtl, bool strip_ar_marks, RecOutcome* outcome) {
     outcome->text = text;
 }
 
+// Largest value of row[a..b), at least -1.
+float max_of(const float* row, int a, int b) {
+    float m = -1.f;
+    int i = a;
+#if defined(__ARM_NEON)
+    float32x4_t m0 = vdupq_n_f32(m), m1 = m0, m2 = m0, m3 = m0;
+    for (; i + 16 <= b; i += 16) {
+        m0 = vmaxq_f32(m0, vld1q_f32(row + i));
+        m1 = vmaxq_f32(m1, vld1q_f32(row + i + 4));
+        m2 = vmaxq_f32(m2, vld1q_f32(row + i + 8));
+        m3 = vmaxq_f32(m3, vld1q_f32(row + i + 12));
+    }
+    m = vmaxvq_f32(vmaxq_f32(vmaxq_f32(m0, m1), vmaxq_f32(m2, m3)));
+#elif defined(__SSE2__)
+    __m128 m0 = _mm_set1_ps(m), m1 = m0, m2 = m0, m3 = m0;
+    for (; i + 16 <= b; i += 16) {
+        m0 = _mm_max_ps(m0, _mm_loadu_ps(row + i));
+        m1 = _mm_max_ps(m1, _mm_loadu_ps(row + i + 4));
+        m2 = _mm_max_ps(m2, _mm_loadu_ps(row + i + 8));
+        m3 = _mm_max_ps(m3, _mm_loadu_ps(row + i + 12));
+    }
+    alignas(16) float v[4];
+    _mm_store_ps(v, _mm_max_ps(_mm_max_ps(m0, m1), _mm_max_ps(m2, m3)));
+    m = std::max(std::max(v[0], v[1]), std::max(v[2], v[3]));
+#endif
+    for (; i < b; ++i)
+        if (row[i] > m) m = row[i];
+    return m;
+}
+
+// First largest class of one frame, its probability and the second largest probability.
+// The readers have up to 18,700 classes, so the scan runs over blocks.
+void top_two(const float* row, int n, int* best, float* p1, float* p2) {
+    constexpr int kBlock = 256;
+    int at = 0;
+    float m = -1.f, second = -1.f;
+    for (int a = 0; a < n; a += kBlock) {
+        const float v = max_of(row, a, std::min(n, a + kBlock));
+        if (v > m) {
+            second = m;
+            m = v;
+            at = a;
+        } else if (v > second) {
+            second = v;
+        }
+    }
+    const int end = std::min(n, at + kBlock);
+    int i = at;
+    while (i < end - 1 && !(row[i] == m)) ++i;
+    second = std::max(second, std::max(max_of(row, at, i), max_of(row, i + 1, end)));
+    *best = i;
+    *p1 = row[i];
+    *p2 = std::max(second, 0.f);
+}
+
+// Classes of an unsure frame with at least kAltMin probability, the six best (RecOutcome::alts).
+constexpr float kSureFrame = 0.98f;
+constexpr float kAltMin = 0.003f;
+void add_alternatives(const RecSettings& set, const float* row, int n, int t, std::vector<RecAlt>* alts) {
+    const size_t start = alts->size();
+    const int nchars = static_cast<int>(set.chars.size());
+    for (int a = 0; a < n; a += 256) {
+        const int b = std::min(n, a + 256);
+        if (max_of(row, a, b) < kAltMin) continue;
+        for (int i = a; i < b; ++i)
+            if (row[i] >= kAltMin)
+                alts->push_back(RecAlt{t, row[i], i == 0 ? "" : i <= nchars ? set.chars[static_cast<size_t>(i - 1)] : " "});
+    }
+    std::sort(alts->begin() + static_cast<std::ptrdiff_t>(start), alts->end(),
+              [](const RecAlt& x, const RecAlt& y) { return x.p > y.p; });
+    if (alts->size() > start + 6) alts->resize(start + 6);
+}
+
 bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
                       std::string* err) const {
     int T = 0, C = 0;
@@ -825,27 +904,18 @@ bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
     outcome->num_frames = T;
     outcome->path.clear();
     outcome->path.reserve(static_cast<size_t>(T));
+    outcome->alts.clear();
     outcome->chars.clear();
     int cur_span = -1;
     float cur_peak_p = -1.f;
     for (int t = 0; t < T; ++t) {
         const float* row = plane->row(t);
         int best = 0;
-        float best_p = row[0];
-        float second_p = -1.f;
-        for (int i = 1; i < C; ++i) {
-            const float p = row[i];
-            if (p > best_p) {
-                second_p = best_p;
-                best_p = p;
-                best = i;
-            } else if (p > second_p) {
-                second_p = p;
-            }
-        }
-        if (second_p < 0.f) second_p = 0.f;
+        float best_p = 0.f, second_p = 0.f;
+        top_two(row, C, &best, &best_p, &second_p);
         const float space_p = space_cls >= 0 ? row[space_cls] : 0.f;
         outcome->path.push_back(RecFrame{best, best_p, space_p});
+        if (best_p < kSureFrame) add_alternatives(set, row, C, t, &outcome->alts);
         if (best != prev) {
             cur_span = -1;
             cur_peak_p = -1.f;

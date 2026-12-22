@@ -41,6 +41,13 @@ struct RecFrame {
     float space_p = 0.f;
 };
 
+// One candidate class of a frame the reader is not sure of.
+struct RecAlt {
+    int frame = 0;
+    float p = 0.f;
+    std::string text;  // "" = CTC blank
+};
+
 struct RecOutcome {
     std::string text;
     float confidence = 0.f;   // mean top-1 probability over emitted characters
@@ -61,6 +68,7 @@ struct RecOutcome {
     int num_frames = 0;     // output frame count T
     double ms = 0.0;        // recognition time (preprocess + network), per crop
     std::vector<RecFrame> path;       // greedy CTC path (per output frame)
+    std::vector<RecAlt> alts;         // candidates of the unsure frames, by frame, best first
     std::vector<CtcCharSpan> chars;   // emitted characters (with frame spans)
     // One entry per UTF-8 code point of `text`: index into `chars`, or -1 for a
     // space inserted by split_arabic_ltr.  Empty for readers that do not build

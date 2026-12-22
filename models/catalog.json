@@ -81,6 +81,13 @@
       "source": "quesel-ocr, word and word-pair counts from the HPLT 2.0 cleaned Sorani data (CC0 1.0, https://hplt-project.org)",
       "changes": "new data (MODEL-CHANGES sections 12, 12b)"
     },
+    "word_table_v1": {
+      "required": false,
+      "purpose": "word frequencies of 58 languages: dropped spaces and nearly read words",
+      "licence": "CC0-1.0",
+      "source": "quesel-ocr, word counts from the HPLT 2.0 cleaned data (CC0 1.0, https://hplt-project.org)",
+      "changes": "new data (MODEL-CHANGES, 'Word table')"
+    },
     "tess/*": {
       "required": false,
       "purpose": "Tesseract LSTM reader for {script} lines (needs an engine built with QUESEL_OCR_TESS=ON)",

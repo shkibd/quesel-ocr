@@ -275,6 +275,12 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->det_photo_small_px = dbl("--photo-small-px");
             } else if (a == "--cls-window") {
                 opts->cls_window_aspect = dbl("--cls-window");
+            } else if (a == "--screen-ink") {
+                opts->det_screen_ink = int_arg(value("--screen-ink"), a);
+                if (opts->det_screen_ink < 0) bad(a);
+            } else if (a == "--screen-ink-ratio") {
+                opts->det_ink_ratio = dbl("--screen-ink-ratio");
+                if (opts->det_ink_ratio <= 0.0) bad(a);
             } else if (a == "--screen-block-photo") {
                 opts->det_block_photo = int_arg(value("--screen-block-photo"), a) != 0;
             } else if (a == "--det-collapse-tol") {
@@ -688,6 +694,24 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->arabic_ext_keep = static_cast<float>(dbl("--arabic-ext-keep"));
             } else if (a == "--ascii-digits") {
                 opts->ascii_digits = int_arg(value("--ascii-digits"), a) != 0;
+            } else if (a == "--word-table") {
+                opts->word_table_dir = mpath(value("--word-table"));
+            } else if (a == "--min-conf-words") {
+                opts->min_conf_words = dbl("--min-conf-words");
+            } else if (a == "--word-sure") {
+                opts->word_sure = dbl("--word-sure");
+            } else if (a == "--word-fix-weight") {
+                opts->word_fix_weight = dbl("--word-fix-weight");
+            } else if (a == "--word-fix-margin") {
+                opts->word_fix_margin = dbl("--word-fix-margin");
+            } else if (a == "--word-space-bias") {
+                opts->word_space_bias = dbl("--word-space-bias");
+            } else if (a == "--word-space-min") {
+                opts->word_space_min = dbl("--word-space-min");
+            } else if (a == "--word-space-margin") {
+                opts->word_space_margin = dbl("--word-space-margin");
+            } else if (a == "--word-space-oov") {
+                opts->word_space_oov = dbl("--word-space-oov");
             } else if (a == "--lang-route") {
                 opts->lang_route_dir = mpath(value("--lang-route"));
             } else if (a == "--lang-rec") {

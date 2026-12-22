@@ -135,26 +135,30 @@ run as before. Run the probe with the hint on (the default): on the Tensor G4 it
 default layout, which is faster than pinning once the hint is on. CLI: `--perf-hint 0|1|2`,
 `--perf-hint-target-ms MS`, `--perf-hint-tick-ms MS`.
 
-Accuracy (word F1 per image, measured on the host, 22 Dec; set names are the maintainers'
+Accuracy (word F1 per image, measured on the host, 22 Dec evening build; set names are the maintainers'
 evaluation sets, not published; phone results are within about 0.005):
 
 | set | fast | best | accurate |
 |---|---:|---:|---:|
-| screenshots (realdev, 240) | 0.7287 | 0.7341 | 0.7346 |
-| app screens (rico, 134) | 0.8638 | 0.8680 | 0.8678 |
-| hard memes (meme_hard, 240, synthetic) | 0.8827 | 0.9005 | 0.9040 |
-| Chinese web pages (web_51nb, 62) | 0.6696 | 0.7016 | 0.7357 |
-| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8415 | 0.8426 | 0.8429 |
-| web pages, 28 languages (web_lang2, 56) | 0.8256 | 0.8271 | 0.8301 |
-| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7408 | 0.7407 | 0.7416 |
-| held-out screens (bench300) | 0.7325 | 0.7350 | 0.7361 |
-| held-out multi-script (cts200) | 0.9035 | 0.9011 | 0.8953 |
-| Latin street photos (scene_latin, 40) | 0.6862 | 0.7388 | 0.7397 |
-| Arabic scene photos | 0.6624 | 0.6744 | 0.6717 |
-| Japanese scene photos | 0.4797 | 0.5202 | 0.5253 |
-| Kurdish scene photos (scene_kurdish) | 0.3922 | 0.4558 | 0.4621 |
+| screenshots (realdev, 240) | 0.7306 | 0.7349 | 0.7352 |
+| app screens (rico, 134) | 0.8641 | 0.8675 | 0.8673 |
+| hard memes (meme_hard, 240, synthetic) | 0.9107 | 0.9249 | 0.9270 |
+| Chinese web pages (web_51nb, 62) | 0.6769 | 0.7079 | 0.7371 |
+| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8496 | 0.8499 | 0.8502 |
+| web pages, 28 languages (web_lang2, 56) | 0.8287 | 0.8297 | 0.8325 |
+| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7425 | 0.7425 | 0.7432 |
+| held-out screens (bench300) | 0.7367 | 0.7385 | 0.7401 |
+| held-out multi-script (cts200) | 0.9039 | 0.9019 | 0.9008 |
+| Latin street photos (scene_latin, 40) | 0.7012 | 0.7517 | 0.7513 |
+| Arabic scene photos | 0.6704 | 0.6894 | 0.6828 |
+| Japanese scene photos | 0.4791 | 0.5202 | 0.5273 |
+| Kurdish scene photos (scene_kurdish) | 0.3982 | 0.4588 | 0.4694 |
+| memes on phone screens (meme_scr, 120) | 0.9174 | 0.9326 | 0.9362 |
+| reshared posts, half size (190) | 0.5442 | 0.5848 | 0.5890 |
+| documents, forms, receipts (40) | 0.8211 | 0.8572 | 0.8607 |
+| English handwriting (40) | 0.6587 | 0.7317 | 0.7343 |
 
-Every set, old against new: `docs/MODEL-CHANGES.md`, "Final gate".
+Every set, old against new: `docs/MODEL-CHANGES.md`, section 16.
 
 Speed and memory per phone: section 6.
 
@@ -181,6 +185,7 @@ first time a page needs them, so the app can ship a core set and download the re
 | arx113_rec | 7.6 | Persian, Urdu (Nastaliq too), Punjabi, Pashto, Sindhi and Uyghur pages | ours, fine-tuned from PaddleOCR Arabic on Wikipedia text (CC BY-SA 4.0) and OFL fonts |
 | v6_small_det_fg | 9.4 | best, accurate: photos and pictures inside screenshots | Apache-2.0, graph changed |
 | lex_ar_v1 | 3.6 | Arabic word spacing (all profiles; optional: without it the corrector uses the image evidence only, and each result lists it in `missing_models`) | ours, word/bigram counts from HPLT 2.0 cleaned Arabic (CC0 1.0) |
+| word_table_v1 | 6.3 | corrects dropped spaces and nearly read words in Latin, Cyrillic, Greek and Arabic letters (all profiles; optional: without it the lines stay as read, and each result lists it in `missing_models`) | ours, word counts of 58 languages from HPLT 2.0 cleaned (CC0 1.0) |
 | lex_ckb_v1 | 1.9 | Kurdish page decision (all profiles; optional like lex_ar_v1: without it only the Kurdish-letter rule decides, and each result lists it in `missing_models`) | ours, word/bigram counts from HPLT 2.0 cleaned Sorani (CC0 1.0) |
 | tess/<script> (8) | 50 total | Armenian, Bengali, Georgian, Hebrew, Myanmar, Oriya, Tamil, Tibetan | Apache-2.0 (tessdata_fast) |
 | tess_int/<script> (9) | 47 total | Ethiopic, Gujarati, Gurmukhi, Kannada, Khmer, Lao, Malayalam, Sinhala, Telugu | Apache-2.0 (tessdata_best with integer weights; Khmer: tessdata_fast) |
@@ -204,6 +209,21 @@ about 6 MB) before the first read, start the engine, and fetch the rest in the b
 when `ImageResult::missing_models` names a directory, then call `init()` again.
 
 ## 6. Speed and memory per phone
+
+**Release 2026.12.22.2 (word table, second look for missed text) against 2026.12.22.** p50 / mean ms per image,
+same phone, order ABBA, average of the two runs. Snapdragon times include decoding the image file, Exynos times do not.
+
+| set | Snapdragon 865 `fast` | Snapdragon 865 `best` | Exynos 850 `fast` |
+|---|---|---|---|
+| realdev (screens) | 113 / 143 -> 115 / 144 | 227 / 280 -> 216 / 269 | 344 / 418 -> 346 / 426 |
+| rico (app screens) | 117 / 156 -> 121 / 160 | 236 / 304 -> 235 / 303 | 395 / 465 -> 398 / 471 |
+| memes on screens | 188 / 296 -> 223 / 309 | 571 / 616 -> 561 / 597 | 515 / 799 -> 668 / 868 |
+| reshared posts | 205 / 480 -> 229 / 496 | 456 / 724 -> 491 / 734 | 792 / 1776 -> 807 / 1833 |
+| scene_latin (photos) | 185 / 267 -> 188 / 265 | 226 / 441 -> 234 / 435 | - |
+| web_lang (text-heavy pages) | 729 / 786 -> 755 / 807 | 894 / 921 -> 929 / 958 | - |
+
+Memes and posts take longer because text that got no box before is now found and read. On plain screens `fast` now reads
+about as well as `best` in half the time; `best` is worth its time on photos, memes, documents and handwriting.
 
 **22 Dec build against the 19 Dec drop** (`best`; p50 / mean ms per image; same phone, alternating runs, 40 images per set
 unless a phone was too slow for that):

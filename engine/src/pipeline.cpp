@@ -44,6 +44,8 @@
 #include "ar_crop.h"
 #include "ar_lexicon.h"
 #include "ar_space.h"
+#include "missed_text.h"
+#include "word_space.h"
 #include "curved.h"
 #include "detector.h"
 #include "lineseg.h"
@@ -1348,6 +1350,7 @@ struct Engine::Impl {
     ArLexicon ckb_lex;  // --ckb-space-lex
     ArLexicon ckb_route_lex;  // --ckb-route-lex
     LangRoute lang_route;     // --lang-route
+    WordTable word_table;     // --word-table
     std::vector<std::string> init_missing;  // optional files init() could not load
     OrientClassifier orient;
     bool has_orient = false;
@@ -1541,6 +1544,24 @@ struct Engine::Impl {
     // Script readers of the current page: script_rec_dirs with --flat-rec applied.
     std::map<std::string, std::string> page_recs;
 
+    WordSpaceParams word_params() const {
+        WordSpaceParams p;
+        p.bias = opts.word_space_bias;
+        p.min_space = opts.word_space_min;
+        p.margin = opts.word_space_margin;
+        p.oov = opts.word_space_oov;
+        p.fix_weight = opts.word_fix_weight;
+        p.fix_margin = opts.word_fix_margin;
+        return p;
+    }
+
+    // Every word of the reading is known (--word-sure): no second reading.
+    bool sure_by_words(const RecOutcome& oc) const {
+        return oc.ok && opts.word_sure > 0.0 && word_table.loaded() &&
+               static_cast<double>(oc.peak_min_prob) >= opts.word_sure &&
+               all_common_words(word_table, oc.text);
+    }
+
     // --lang-route: index of the page's language, or -1.
     int page_language(const std::vector<std::string>& texts, ImageResult* res) const {
         std::vector<std::string> enabled;
@@ -1614,6 +1635,13 @@ struct Engine::Impl {
             }
         } else {
             opts.ckb_route_lex_dir.clear();
+        }
+        if (!o.word_table_dir.empty()) {
+            std::string lerr;
+            if (!word_table.load(o.word_table_dir, &lerr)) {
+                init_missing.push_back(o.word_table_dir);
+                opts.word_table_dir.clear();
+            }
         }
         if (!o.lang_route_dir.empty()) {
             std::string lerr;
@@ -1927,6 +1955,64 @@ struct Engine::Impl {
                     for (cv::Point2f& q : b.poly) q += off;
                     boxes.push_back(std::move(b));
                 }
+            }
+        }
+        // --screen-ink: text the passes above left without a box (tightly set or small lines).
+        if (opts.det_screen_ink > 0 && aspect >= opts.det_max_aspect && any_band) {
+            const double page_r = det.policy_ratio(bgr, min_short_ok);
+            std::vector<InkRegion> regions = missed_ink(bgr, boxes, opts.det_screen_ink);
+            if (regions.size() > 3) regions.resize(3);
+            double area = 0.0;
+            for (const InkRegion& t : regions) area += static_cast<double>(t.r.area());
+            const double budget = 1000.0 * std::max(opts.det_screen_blocks, 1);
+            const double rb = std::min(opts.det_ink_ratio, std::sqrt(budget / std::max(area, 1.0)));
+            if (rb < 1.2 * page_r) regions.clear();
+            for (size_t k = 0; k < regions.size(); ++k) {
+                const cv::Rect r = regions[k].r;
+                cv::Mat crop = bgr(r).clone();
+                ncnn::Mat bin, bpred;
+                int bw = 0, bh = 0;
+                std::vector<DetBox> bb;
+                if (!det.prepare_scaled(crop, rb, &bin, &bw, &bh, &err) || !det.infer(bin, &bpred, &err) ||
+                    !det.postprocess(bpred, crop.cols, crop.rows, &bb, &err))
+                    return err;
+                if (std::getenv("QUESEL_OCR_DEBUG_INK"))
+                    std::fprintf(stderr, "ink region %d,%d %dx%d cells=%d ratio=%.2f boxes=%zu\n", r.x, r.y,
+                                 r.width, r.height, regions[k].cells, rb, bb.size());
+                const cv::Point2f off(static_cast<float>(r.x), static_cast<float>(r.y));
+                std::vector<char> joined(boxes.size(), 0);
+                for (size_t i = 0; i < boxes.size(); ++i) joined[i] = joined_lines(bgr, boxes[i]);
+                std::vector<DetBox> add;
+                for (DetBox& b : bb) {
+                    // Cut by the region's edge: a line next to the region.
+                    if (std::any_of(b.pts.begin(), b.pts.end(), [&](const cv::Point2f& q) {
+                            return (q.y < 2.f && r.y > 0) ||
+                                   (q.y > static_cast<float>(r.height - 2) && r.y + r.height < bgr.rows);
+                        }))
+                        continue;
+                    if (b.group >= 0) b.group += (1 << 20) * static_cast<int>(8 + k);
+                    for (cv::Point2f& q : b.pts) q += off;
+                    for (cv::Point2f& q : b.poly) q += off;
+                    // A line that has a box already keeps it; a scrap of the new line goes.
+                    bool known = false;
+                    for (size_t i = 0; i < boxes.size() && !known; ++i)
+                        known = !joined[i] && box_overlap(b, boxes[i]) > 0.4;
+                    if (!known) add.push_back(std::move(b));
+                }
+                size_t kept = 0;
+                for (size_t i = 0; i < boxes.size(); ++i) {
+                    int inside = 0;
+                    bool scrap = false;
+                    for (const DetBox& b : add) {
+                        scrap = scrap || box_overlap(boxes[i], b) > 0.6;
+                        inside += box_overlap(b, boxes[i]) > 0.6;
+                    }
+                    if (scrap || (joined[i] && inside >= 2)) continue;
+                    if (kept != i) boxes[kept] = std::move(boxes[i]);
+                    ++kept;
+                }
+                boxes.resize(kept);
+                std::move(add.begin(), add.end(), std::back_inserter(boxes));
             }
         }
         auto t4 = Clock::now();
@@ -2972,7 +3058,7 @@ struct Engine::Impl {
                                 (!cjk_dir.empty() && st.reader_dir == cjk_dir);
                             if (!opts.cascade_routed || !latin_cjk) skip = true;
                         }
-                        if (!skip && cascade_gate_selected(opts, st.by_box)) {
+                        if (!skip && cascade_gate_selected(opts, st.by_box) && !sure_by_words(st.by_box)) {
                             const RereadSkip why =
                                 reread_skip_reason(opts, crops[i], st.by_box, boxes[i].score);
                             if (why != RereadSkip::None) {
@@ -4077,6 +4163,21 @@ struct Engine::Impl {
                              tta_selected_dbg, orient_skip_dbg, 0.0);
             }
 
+            // --word-table: dropped spaces and nearly read words
+            if (!opts.word_table_dir.empty()) {
+                const WordSpaceParams wp = word_params();
+                for (size_t i : jobs) {
+                    RecOutcome& oc = ls[i]->by_box;
+                    RecOutcome better;
+                    if (!oc.ok || oc.tesseract ||
+                        !correct_words(word_table, wp, oc, &better, &res.word_spaces_inserted, &res.words_fixed))
+                        continue;
+                    if (std::getenv("QUESEL_OCR_DEBUG_LINES"))
+                        std::fprintf(stderr, "words '%s' -> '%s'\n", oc.text.c_str(), better.text.c_str());
+                    oc = std::move(better);
+                }
+            }
+
             // Arabic variant page context (cross-line dependency after chains).
             if (opts.arabic_variant_norm) {
                 bool page_ext = false, page_kurdish = false;
@@ -4111,12 +4212,18 @@ struct Engine::Impl {
                     st.rescue_weak_scale ? opts.rescue_min_conf_arabic : -1.0;
                 const bool rescue_th =
                     rescue_threshold_active(opts, st.rescued, rescue_conf);
+                // An unsure line whose words are known (--min-conf-words).
+                const bool known_words =
+                    oc.ok && !opts.word_table_dir.empty() && opts.min_conf_words > 0.0 && !oc.tesseract &&
+                    static_cast<double>(oc.confidence) >= opts.min_conf_words &&
+                    known_word_line(word_table, oc.text);
                 const bool pass_blank =
                     oc.ok && !text_is_blank(oc.text) &&
-                    line_passes_filters(opts, oc.text, oc.confidence, st.routed,
-                                        st.rescued, rescue_conf) &&
-                    (rescue_th || st.pre_pass ||
-                     static_cast<double>(oc.confidence) >= opts.cascade_revive_conf);
+                    (known_words ||
+                     (line_passes_filters(opts, oc.text, oc.confidence, st.routed,
+                                          st.rescued, rescue_conf) &&
+                      (rescue_th || st.pre_pass ||
+                       static_cast<double>(oc.confidence) >= opts.cascade_revive_conf)));
                 if (debug_lines) {
                     double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
                     for (int j = 0; j < 4; ++j) {
@@ -4142,12 +4249,7 @@ struct Engine::Impl {
                         oc.ok ? oc.text.c_str() : "<fail>");
                 }
                 if (!oc.ok || text_is_blank(oc.text)) continue;
-                if (!line_passes_filters(opts, oc.text, oc.confidence, st.routed,
-                                         st.rescued, rescue_conf))
-                    continue;
-                if (!rescue_th && !st.pre_pass &&
-                    !(static_cast<double>(oc.confidence) >= opts.cascade_revive_conf))
-                    continue;
+                if (!pass_blank) continue;
                 const LineGeom& g = st.geom;
                 bool seg_changed = false;
                 std::vector<SegPiece> pieces;

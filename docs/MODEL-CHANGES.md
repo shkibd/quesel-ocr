@@ -1052,3 +1052,127 @@ this one read some handwriting pages with the larger Japanese reader by mistake,
   to keep the Gemm layers float - stock ncnn2int8 quantises every Gemm unconditionally) and
   `table_mha`; copy `cfg.txt`/`dict.txt` from `v6_small_rec_fg`. The stock float directory is
   untouched.
+
+## 14. Word table (`models/word_table_v1/`, new data, 6.3 MB; 22 Dec, on in all three profiles)
+
+The error counts after the 22 Dec build showed that on Latin text most wrong words were nearly right: two words
+glued together ("MONDAYWHOBUYS"), one letter off ("pronotion", "wi1liams"), or a right line dropped because the reader was not sure.
+The readers are small and see only shapes. The table gives them the words.
+
+- **Data:** word counts of 58 languages from HPLT 2.0 cleaned (CC0 1.0): the languages in Latin, Cyrillic and Greek
+  letters plus eight in Arabic letters. The 30,000 most frequent words of a main language, 20,000 of a small one, 60,000 for
+  English, Arabic, Persian, Urdu and Sorani; 1,250,158 words after folding case and accents. Words are 32-bit hashes with an
+  8-bit log frequency (mixture: English 0.3, 19 main languages 0.6, the rest 0.1).
+- **Build:** `tools/ws_count.py` (counts words from a text stream), then
+  `tools/ws_lex_build.py --counts third_party/dl/hplt/ws --out models/word_table_v1 --top 30000`.
+- **Engine** (`src/word_space.cpp`, engine README `--word-table`): the reader now keeps its six best characters on every
+  frame where it is not sure. Unknown words are split where the table and the reader's own space probability agree, or replaced by a known word
+  that the reader gave nearly the same probability. Known words are never changed. Words of two or three
+  letters change only between look-alike characters. A line of known words is accepted from confidence 0.6 instead of 0.8.
+- **Checks:** counted against the truth, a replacement is right about 100 times for each time it breaks a right word. On
+  `web_lang3` (63 languages, most of them not in the table) word F1 went 0.8343 -> 0.8354, so
+  languages without words in the table are not harmed.
+- **Cost:** none measurable on Snapdragon 865 (p50 / mean ms without -> with, `fast`: realdev 104 / 128 -> 102 / 126, memes on
+  screens 170 / 275 -> 168 / 271; `best`: 203 / 250 -> 199 / 248, 535 / 586 -> 551 / 585). About 6 MB of memory.
+- **Output scan:** finding the best class of each frame is now vectorised (NEON, SSE2) with identical results; on a
+  Cortex-A55 a frame of the 6,906-class reader takes 6.4 instead of 28.4 microseconds.
+
+**Fewer second readings (`--word-sure 0.5`, `best` only).** The cascade does not read a line again when it is nothing but common
+words and its least sure character has at least probability 0.5. Snapdragon 865, `best`, mean ms: memes on screens 594 -> 548,
+realdev 265 -> 257, documents 578 -> 563; no set lost more than 0.001. A loose rule (all words known, line confidence
+0.8 or 0.9) saved twice as much but lost 0.006 to 0.012 on documents, handwriting and memes: rare words and glued words passed as known
+("Project Nane", "WEARE SO BACK").
+
+**Tried and dropped:**
+
+- The cascade picks the reading with more known words instead of the more confident one: curved text -0.0025.
+- A cascade in `fast` for lines with unknown words: memes +0.003 to +0.008, photos +0.011 to +0.017, but rico -0.003 to -0.012 and 35 to 55 % more time on ordinary screens.
+
+## 15. Missed text (`--screen-ink 8`; engine change, 22 Dec, on in all three profiles)
+
+On screenshots the detector sees the page at about half size. Tightly set or small text then leaves no trace in its output:
+whole cards of clear text got no box at all (12 % of the words of `meme_scr`). The second look of
+"Pictures inside screenshots" did not help, because it only takes blocks that look like pictures.
+
+- **Method** (`src/missed_text.cpp`): the page is divided into cells of 16 x 16 px. A cell with at least 8 strong brightness
+  steps outside every box looks like text; touching cells form a region. Up to three regions are detected again at up to
+  twice the page's resolution, within the `--screen-blocks` budget. A box over several joined lines does not count as cover (it changes between ink
+  and ground far more often per row than one line of its height can). Lines that had a box keep it.
+- **Results** (Snapdragon 865, word F1, before -> after): memes on screens `fast` 0.8895 -> 0.9173, `best` 0.9073 -> 0.9356;
+  reshared posts at half size (`scr_p_fhd_post`) `fast` 0.4740 -> 0.5246; feed posts 0.7545 -> 0.7591; realdev 0.7340 -> 0.7329
+  and rico 0.8693 -> 0.8686 (small print the ground truth does not list).
+- **Cost** (mean ms, `fast`): realdev 140 -> 142, rico 153 -> 156, web_clean 461 -> 487, memes on screens 283 -> 304 (more text to read).
+- The first version treated every tall box as joined lines: half of its second looks were spent on large single words.
+- What `scr_p_fhd_post` still misses is mostly text of 4 to 7 px, which is not readable in the picture.
+
+## 16. Gate of the word table and missed text build (22 Dec evening)
+
+Host, `BOW_f1_image`, release 2026.12.22 -> this version, 52 sets (one value: unchanged). `web_ara_test` was held out.
+
+| set | fast | best | accurate |
+|---|---:|---:|---:|
+| ar_ext_a | 0.7505 -> 0.7647 | 0.7655 -> 0.7799 | 0.7642 -> 0.7797 |
+| ckb_ext_a | 0.5080 -> 0.5243 | 0.5198 -> 0.5346 | 0.5142 -> 0.5288 |
+| ckb_practice | 0.9123 -> 0.9167 | 0.9145 -> 0.9167 | 0.9145 -> 0.9167 |
+| curved_totaltext | 0.4708 -> 0.4947 | 0.5828 -> 0.5897 | 0.5956 -> 0.5935 |
+| documents_forms_receipts | 0.7901 -> 0.8211 | 0.8386 -> 0.8572 | 0.8435 -> 0.8607 |
+| handwriting_english | 0.5695 -> 0.6587 | 0.6620 -> 0.7317 | 0.6653 -> 0.7343 |
+| handwriting_ukrainian | 0.0633 -> 0.0697 | 0.0677 -> 0.0739 | 0.0677 -> 0.0739 |
+| jp_ext_a | 0.4518 -> 0.4525 | 0.4882 -> 0.4892 | 0.4910 -> 0.4924 |
+| meme_scr | 0.8644 -> 0.9174 | 0.8810 -> 0.9326 | 0.8857 -> 0.9362 |
+| realdev | 0.7287 -> 0.7306 | 0.7341 -> 0.7349 | 0.7346 -> 0.7352 |
+| rico | 0.8638 -> 0.8641 | 0.8680 -> 0.8675 | 0.8678 -> 0.8673 |
+| scene_arabic | 0.6624 -> 0.6704 | 0.6744 -> 0.6894 | 0.6717 -> 0.6828 |
+| scene_japanese | 0.4797 -> 0.4791 | 0.5202 | 0.5253 -> 0.5273 |
+| scene_kurdish | 0.3922 -> 0.3982 | 0.4558 -> 0.4588 | 0.4621 -> 0.4694 |
+| scene_latin | 0.6862 -> 0.7012 | 0.7388 -> 0.7517 | 0.7397 -> 0.7513 |
+| scr_l_fhd_dark | 0.6654 -> 0.7083 | 0.7023 -> 0.7428 | 0.7087 -> 0.7489 |
+| scr_native | 0.7403 -> 0.7695 | 0.7699 -> 0.7947 | 0.7755 -> 0.7989 |
+| scr_p_fhd_blur | 0.7252 -> 0.7500 | 0.7465 -> 0.7691 | 0.7525 -> 0.7742 |
+| scr_p_fhd_dark | 0.7246 -> 0.7545 | 0.7488 -> 0.7744 | 0.7535 -> 0.7797 |
+| scr_p_fhd_dark_jpg | 0.7237 -> 0.7543 | 0.7458 -> 0.7739 | 0.7509 -> 0.7786 |
+| scr_p_fhd_feed | 0.7259 -> 0.7567 | 0.7524 -> 0.7791 | 0.7573 -> 0.7844 |
+| scr_p_fhd_post | 0.4391 -> 0.5442 | 0.4742 -> 0.5848 | 0.4749 -> 0.5890 |
+| scr_p_fhd_reshare | 0.5762 -> 0.6268 | 0.6200 -> 0.6673 | 0.6224 -> 0.6696 |
+| scr_p_fhd_small | 0.2383 -> 0.3853 | 0.3043 -> 0.4386 | 0.3092 -> 0.4433 |
+| scr_p_fhd_thumb | 0.4871 -> 0.5334 | 0.5370 -> 0.5838 | 0.5393 -> 0.5906 |
+| scr_p_hd_dark | 0.6930 -> 0.7250 | 0.7182 -> 0.7469 | 0.7255 -> 0.7535 |
+| scr_p_qhd_dark | 0.7294 -> 0.7579 | 0.7561 -> 0.7813 | 0.7626 -> 0.7865 |
+| scr_t_tab_dark | 0.7280 -> 0.7554 | 0.7541 -> 0.7792 | 0.7584 -> 0.7840 |
+| script_pages_armenian | 0.8594 | 0.8578 | 0.8563 |
+| script_pages_bengali | 0.9385 | 0.9385 | 0.9385 |
+| script_pages_ethiopic | 0.7230 | 0.7230 | 0.7217 |
+| script_pages_georgian | 0.9526 | 0.9550 | 0.9550 |
+| script_pages_gujarati | 0.9326 | 0.9326 | 0.9317 |
+| script_pages_gurmukhi | 0.8839 | 0.8839 | 0.8830 |
+| script_pages_hebrew | 0.6941 | 0.6941 | 0.6941 |
+| script_pages_kannada | 0.8638 | 0.8623 | 0.8609 |
+| script_pages_khmer | 0.5717 | 0.5717 | 0.5717 |
+| script_pages_lao | 0.3032 | 0.3032 | 0.3032 |
+| script_pages_malayalam | 0.8660 | 0.8660 | 0.8646 |
+| script_pages_myanmar | 0.6859 -> 0.6876 | 0.6846 -> 0.6863 | 0.6846 -> 0.6863 |
+| script_pages_oriya | 0.7463 | 0.7463 | 0.7441 |
+| script_pages_sinhala | 0.9643 | 0.9643 | 0.9627 |
+| script_pages_tamil | 0.9651 | 0.9651 | 0.9636 |
+| script_pages_telugu | 0.9086 | 0.9086 | 0.9086 |
+| script_pages_tibetan | 0.8512 | 0.8512 | 0.8512 |
+| video_cleartext | 0.2731 -> 0.3030 | 0.2795 -> 0.3004 | 0.2787 -> 0.2991 |
+| web_ara_dev | 0.6692 -> 0.6752 | 0.6704 -> 0.6759 | 0.6702 -> 0.6767 |
+| web_ara_test | 0.7408 -> 0.7425 | 0.7407 -> 0.7425 | 0.7416 -> 0.7432 |
+| web_clean | 0.8863 -> 0.8877 | 0.8922 -> 0.8930 | 0.8939 -> 0.8945 |
+| web_lang | 0.8415 -> 0.8496 | 0.8426 -> 0.8499 | 0.8429 -> 0.8502 |
+| web_lang2 | 0.8256 -> 0.8287 | 0.8271 -> 0.8297 | 0.8301 -> 0.8325 |
+| web_practice | 0.5886 -> 0.5896 | 0.6018 -> 0.6006 | 0.6070 -> 0.6079 |
+
+One value is at the limit of 0.002: `curved_totaltext` in `accurate` (0.5956 -> 0.5935). The new build reads four more words of the truth there;
+the score falls because it also reads real words that the annotation marks as unreadable or leaves out ("bakery", "grill", "lookout").
+
+Reported sets (nothing is tuned on them):
+
+| set | fast | best | accurate |
+|---|---:|---:|---:|
+| real_bench300 (screens, held out) | 0.7325 -> 0.7367 | 0.7350 -> 0.7385 | 0.7361 -> 0.7401 |
+| real_cts200 (many scripts, held out) | 0.9035 -> 0.9039 | 0.9011 -> 0.9019 | 0.8953 -> 0.9008 |
+| web_51nb (Chinese pages) | 0.6696 -> 0.6769 | 0.7016 -> 0.7079 | 0.7357 -> 0.7371 |
+| meme_hard | 0.8827 -> 0.9107 | 0.9005 -> 0.9249 | 0.9040 -> 0.9270 |
+| web_lang3 (63 languages) | 0.8270 | 0.8324 | 0.8351 |

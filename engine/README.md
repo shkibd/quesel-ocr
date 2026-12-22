@@ -349,6 +349,9 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--cls-fastpath-share F] [--cls-kana-page-share F]
           [--page-prior 0|1] [--page-prior-share F] [--page-prior-below F]
           [--page-prior-strong N] [--cls-window A]
+          [--word-table DIR] [--word-fix-weight F] [--word-fix-margin F] [--min-conf-words F]
+          [--word-sure F]
+          [--word-space-bias F] [--word-space-min F] [--word-space-margin F] [--word-space-oov F]
           [--lang-route DIR] [--lang-rec LANG=DIR ...] [--lang-min-words N] [--lang-min-share F]
           [--flat-rec SCRIPT=DIR ...] [--flat-rec-share F]
           [--min-conf F] [--min-conf-short F] [--filter-symbols 0|1]
@@ -359,6 +362,7 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--screen-min-short N] [--screen-min-aspect F] [--screen-min-bands 0|1]
           [--screen-landscape 0|1] [--screen-blocks KPX] [--screen-block-max-ratio F]
           [--screen-block-gain G] [--screen-block-photo 0|1]
+          [--screen-ink N] [--screen-ink-ratio F]
           [--photo-first-scale F] [--photo-small-px F] [--photo-max-flat F]
           [--pixel-budget N] [--det-thresh F] [--det-box-thresh F]
           [--det-unclip-ratio F] [--crop-margin F] [--det-curved 0|1]
@@ -583,6 +587,30 @@ default so the default pipeline keeps parity):
   their confidence rises by `--arabic-ext-margin` (0.20) to at least `--arabic-ext-min` (0.70). A page that the Kurdish rule took but that
   shows no Sorani letters is tried the same way. A line keeps its first reading where the new one is
   less sure by `--arabic-ext-keep` (0.10).
+* `--word-table DIR` (off by default, on in the profiles; `src/word_space.h`) corrects the lines of the ncnn
+  readers in Latin, Cyrillic, Greek and Arabic letters with a table of word frequencies. It runs on the
+  finished readings, so it costs no network time. Words of the table are never changed.
+  * Dropped spaces: an unknown run of letters is split where the table's words and the space probability
+    that the reader itself gave agree ("MONDAYWHOBUYS" -> "MONDAY WHO BUYS"). `--word-space-bias` (6) is added
+    to the log-odds of every space, `--word-space-margin` (1) is the log gain needed, no space goes where the
+    reader's probability is under `--word-space-min` (0.002), an unknown word scores `--word-space-oov` (-15)
+    minus 1 per letter. After punctuation ("back.Send") and between a word and a number the reader's
+    probability decides alone (0.02 and 0.05; not in tokens with `@`, `/`, `_` or `#`). Not for Arabic
+    letters, which have `--ar-space-fix`.
+  * Nearly read words: the reader keeps its six best characters on every frame where the first is under
+    0.98 (`RecOutcome::alts`). A CTC beam search over them lists the words the reader nearly read; a word of
+    the table replaces an unknown one when log(P(new) / P(old)) / `--word-fix-weight` (0.5, 0 = off) plus the
+    difference of the word scores is above `--word-fix-margin` (2.4): "wi1liams", "pronotion". In Arabic
+    script the new word is never shorter.
+  * `--min-conf-words F` (0.6, 0 = off): a line under `--min-conf` is kept from this confidence on when at
+    least 60 % of its characters belong to known words, one of them with 5 letters or more.
+  * Two and three letters: such a word is replaced only by a known one that differs in look-alike characters
+    (`l`, `1`, `|`, `I`; `0`, `O`).
+  * `--word-sure F` (0 = off, `best` uses 0.5): the cascade does not read a line again when the line is
+    nothing but common words of the table (no digits, accents or signs other than . , ! ?) and its least sure
+    character has at least probability F.
+  Lines read by Tesseract are not touched. `ImageResult::word_spaces_inserted` and `words_fixed` count the
+  edits; `QUESEL_OCR_DEBUG_LINES=1` prints every changed line. Default scheduler only (not `--sched-legacy`).
 * `--lang-route DIR` with `--lang-rec LANG=DIR` (off by default): page language rule for
   languages whose letters the base reader cannot write or often gets wrong (shipped:
   Vietnamese, Azerbaijani, Romanian, Turkish).
@@ -913,6 +941,13 @@ on the screen (quesel reads the whole screen). Three options, all off by default
 * `--screen-block-photo 1` (off by default): picture blocks are detected with `--det-photo`
   when it is loaded. A block where it finds fewer lines than the page pass did (it joins
   tightly set lines) is detected with `--det` instead.
+* `--screen-ink N` (off by default, 8 in the profiles; `src/missed_text.h`): second look at text the page
+  pass left without a box, on the same pages. Cells of 16x16 px with at least N strong brightness steps
+  outside every box count as text; touching cells form a region (20 cells or more, at least 128 px
+  wide, not too scattered). A box over several joined lines does not count as cover. Up to three regions
+  are detected again with `--det` at `--screen-ink-ratio` (2.0) detector pixels per page pixel, or less when they would
+  take more than the `--screen-blocks` budget together. New lines are added, scraps of boxes
+  under them go, lines that had a box keep it.
 Measurements are in `docs/MODEL-CHANGES.md` ("Phone screenshots" and "Pictures inside
 screenshots").
 

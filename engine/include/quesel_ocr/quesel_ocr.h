@@ -94,6 +94,8 @@ struct ImageResult {
     // Arabic/Sorani space corrector edits on this image (--ar-space-fix).
     int ar_spaces_inserted = 0;
     int ar_spaces_deleted = 0;
+    int word_spaces_inserted = 0;  // --word-table
+    int words_fixed = 0;
     // Optional model directories this image wanted but could not use (missing
     // directory/files, load or Tesseract init failure).  The engine ran as if
     // the corresponding option were not set; an app can download these and
@@ -304,6 +306,23 @@ struct Options {
     float arabic_ext_keep = 0.10f;
     // Eastern Arabic digits are written as printed; true writes them as 0-9 (--ascii-digits 1).
     bool ascii_digits = false;
+    // Word table (--word-table DIR): corrects lines of the ncnn readers in Latin, Cyrillic and Greek
+    // letters. Words of the table are never changed. An unknown run of letters is split where the
+    // reader dropped a space ("MONDAYWHOBUYS"), or replaced by a word of the table that the reader
+    // gave nearly the same probability ("wi1liams" -> "williams"). See src/word_space.h.
+    std::string word_table_dir;
+    double word_fix_weight = 0.5;   // weight of the word frequencies against the reader; 0 = spaces only
+    // Cascade: a line of nothing but common words is not read again when its least sure character has
+    // at least this probability (0 = off).
+    double word_sure = 0.0;
+    // Lines under min_conf are kept from this confidence on when at least 60 % of their characters
+    // belong to words of the table and one of these has 5 letters or more. 0 = off.
+    double min_conf_words = 0.6;
+    double word_fix_margin = 2.4;   // log gain a replacement needs
+    double word_space_bias = 6.0;
+    double word_space_min = 0.002;
+    double word_space_margin = 1.0;
+    double word_space_oov = -15.0;
     // Page language rule (--lang-route DIR, --lang-rec LANG=DIR, repeatable):
     // languages whose letters the base reader cannot write or often gets wrong
     // (Vietnamese, Azerbaijani, Romanian, Turkish).
@@ -507,6 +526,12 @@ struct Options {
     // them (a chat thumbnail, a picture in a landscape screen). At most two blocks, each at most
     // det_screen_blocks thousand detector pixels (0 = off).
     int det_screen_blocks = 0;
+    // Second look at screenshot regions that look like text and have no box (tightly set or small
+    // lines): strong brightness steps a 16 x 16 pixel cell needs to count as text.  0 = off.  Up to
+    // three regions, at det_ink_ratio detector pixels per page pixel or less, so that they take
+    // det_screen_blocks thousand detector pixels together.
+    int det_screen_ink = 0;
+    double det_ink_ratio = 2.0;
     double det_block_max_ratio = 2.0;
     double det_block_gain = 1.4;
     // Detect picture blocks with the photo detector (det_photo_dir) when it is loaded; a
