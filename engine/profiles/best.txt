@@ -7,38 +7,65 @@
 
 # detector
 --det v6_tiny_det_fg
+# photos (anything without the shape of a phone screenshot, unless 70 % of its area is
+# flat like a scan or a web page): v6 small at 736 px, and once more at 960 px when a
+# quarter of its boxes are under 14 px high (docs/MODEL-CHANGES.md, "Photo detector")
+--det-photo v6_small_det_fg
+--photo-first-scale 0.767
+--photo-small-px 14
+--photo-max-flat 0.7
 --det-policy adaptive
 --long-cap 960
 --short-side 960
+# phone screenshots (scr21): portrait pages with an aspect of at least 1.9 that
+# have a uniform band of 32+ rows are detected at least 600 px wide, with the
+# uniform bands cut out first (docs/MODEL-CHANGES.md, "Phone screenshots")
+--det-collapse-bands 32
+--screen-min-short 600
+--screen-min-aspect 1.9
+--screen-min-bands 1
+# landscape screen captures (height >= 600) and pictures inside screenshots:
+# picture blocks found by an XY cut are detected again at native scale, up to
+# 1000 kpx (docs/MODEL-CHANGES.md, "Pictures inside screenshots")
+--screen-landscape 1
+--screen-blocks 1000
+--screen-block-max-ratio 1.0
+--screen-block-photo 1
 
 # readers per script
 --rec v6_tiny_rec_fg
 --rec-latin v5_packs_ip/ocr-latin
 --rec-kana v6_small_rec_fg
 --rec-hangul v5_packs_ip/ocr-korean
---rec-cyrillic v5_packs_ip/ocr-cyrillic
+--rec-cyrillic cyrillic_all_rec
 --rec-arabic v5_packs_ip/ocr-arabic
 --rec-greek v5_packs_ip/ocr-greek
 --rec-thai v5_packs_ip/ocr-thai
 --rec-devanagari v5_packs_ip/ocr-devanagari
+# web pages and screens in Devanagari (not photos): Tesseract keeps the conjuncts
+--flat-rec devanagari=tess_devanagari
 --rec-armenian tess/armenian
 --rec-bengali tess/bengali
---rec-ethiopic tess/ethiopic
+--rec-ethiopic tess_int/ethiopic
 --rec-georgian tess/georgian
---rec-gujarati tess/gujarati
---rec-gurmukhi tess/gurmukhi
+--rec-gujarati tess_int/gujarati
+--rec-gurmukhi tess_int/gurmukhi
 --rec-hebrew tess/hebrew
---rec-kannada tess/kannada
---rec-khmer tess/khmer
---rec-lao tess/lao
---rec-malayalam tess/malayalam
+--rec-kannada tess_int/kannada
+--rec-khmer tess_int/khmer
+--rec-lao tess_int/lao
+--rec-malayalam tess_int/malayalam
 --rec-myanmar tess/myanmar
 --rec-oriya tess/oriya
---rec-sinhala tess/sinhala
+--rec-sinhala tess_int/sinhala
 --rec-tamil tess/tamil
---rec-telugu tess/telugu
+--rec-telugu tess_int/telugu
 --rec-tibetan tess/tibetan
 --rec-ckb ckb28_rec
+# pages in Persian, Urdu, Punjabi, Pashto, Sindhi and Uyghur (not photos of Arabic signs)
+--rec-arabic-ext arx113_rec
+# numbers in Arabic-script lines are read by the Kurdish reader, which knows all three digit series
+--rec-arabic-numbers ckb28_rec
 # Kurdish page rule from the word tables (ckb40): a page whose Arabic-reader words
 # fit the Sorani table better than the Arabic one (--ar-space-lex) is also
 # re-read with the Kurdish reader.
@@ -50,7 +77,23 @@
 --cls-new-thresh 0.3
 --cls-new-page-thresh 0.5
 --top2-page-evidence 1
+--kana-top1-evidence 1
+--new-script-base-veto 0.95
 --page-prior 1
+# a page with 3 or more confident long lines of another script uses that script's
+# reader for its unsure lines even where the base reader looks sure (look-alike letters)
+--page-prior-strong 3
+# the classifiers see the middle 8 line heights of a long line at full height
+--cls-window 8
+
+# languages whose letters the base reader lacks or often gets wrong: a page found to be in one
+# of them is read again (docs/MODEL-CHANGES.md, "Page language rule"); the same word table
+# keeps Persian, Urdu and Uyghur pages away from the Kurdish reader
+--lang-route lang_route_v3
+--lang-rec vie=tess_vie
+--lang-rec aze=v6_small_rec_fg
+--lang-rec ron=v5_packs_ip/ocr-latin
+--lang-rec tur=v5_packs_ip/ocr-latin
 
 # re-read gates: cascade + TTA + orientation classifier
 --cascade-rec v6_small_rec_fg

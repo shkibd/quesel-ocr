@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -51,7 +52,8 @@ bool det_resize_shape(int h, int w, int limit_side_len, const std::string& limit
 // Adaptive detector input policy: long-side cap for screenshot-like images,
 // short-side upscale for small photos, optional larger cap for large photos,
 // and a total pixel budget.
-bool det_resize_shape_policy(int h, int w, const DetSettings& set, int* out_h, int* out_w) {
+bool det_resize_shape_policy(int h, int w, const DetSettings& set, int* out_h, int* out_w,
+                             bool allow_min_short = true) {
     const int mx = std::max(h, w);
     const int mn = std::min(h, w);
     const double aspect = mn > 0 ? static_cast<double>(mx) / static_cast<double>(mn) : 1.0;
@@ -64,6 +66,12 @@ bool det_resize_shape_policy(int h, int w, const DetSettings& set, int* out_h, i
         int cap = set.long_cap;
         if (!screenshot_like && set.photo_long_cap > 0) cap = set.photo_long_cap;
         if (mx > cap) ratio = static_cast<double>(cap) / static_cast<double>(mx);
+        if (allow_min_short && screenshot_like && (h > w || (set.screen_landscape && mn >= set.screen_min_short)) &&
+            aspect >= set.screen_min_aspect &&
+            set.screen_min_short > 0 && mn > 0 &&
+            static_cast<double>(mn) * ratio < set.screen_min_short) {
+            ratio = std::min(1.0, static_cast<double>(set.screen_min_short) / static_cast<double>(mn));
+        }
     }
     double rw = static_cast<double>(w) * ratio;
     double rh = static_cast<double>(h) * ratio;
@@ -789,20 +797,28 @@ bool Detector::init(const std::string& dir, int threads, bool fp16, bool vulkan,
     set_.max_aspect = opts.det_max_aspect;
     set_.photo_long_cap = opts.det_photo_long_cap;
     set_.pixel_budget = opts.det_pixel_budget;
+    set_.screen_min_short = opts.det_screen_min_short;
+    set_.screen_min_aspect = opts.det_screen_min_aspect;
+    set_.screen_landscape = opts.det_screen_landscape;
     set_.curved = opts.det_curved;
     set_.curved_ratio = opts.det_curved_ratio;
 
     threads_ = threads > 0 ? threads : 1;
     net_.opt.num_threads = threads_;
-    apply_net_options(net_.opt, opts.omp_blocktime);
+    apply_net_options(net_.opt, opts.omp_blocktime, NetRole::kDetector);
     net_.opt.use_fp16_packed = fp16;
     net_.opt.use_fp16_storage = fp16;
     net_.opt.use_fp16_arithmetic = fp16;
 #if NCNN_VULKAN
     net_.opt.use_vulkan_compute = vulkan;
+    if (vulkan) apply_vulkan_precision(net_.opt);
 #else
     (void)vulkan;
 #endif
+    own_pool_ = !vulkan;
+    if (own_pool_) net_.opt.use_local_pool_allocator = false;
+    const char* keep = std::getenv("QUESEL_OCR_DET_POOL_MB");  // experiments
+    pool_keep_ = static_cast<size_t>(keep && *keep ? std::max(0, std::atoi(keep)) : 64) << 20;
 
     std::error_code ec;
     std::string param = join_path(dir, "det.ncnn.param");
@@ -843,20 +859,47 @@ bool Detector::init(const std::string& dir, int threads, bool fp16, bool vulkan,
 }
 
 bool Detector::prepare(const cv::Mat& bgr, ncnn::Mat* input, int* pw, int* ph,
-                       std::string* err) const {
+                       std::string* err, bool allow_min_short) const {
     if (bgr.empty() || bgr.type() != CV_8UC3) {
         if (err) *err = "detector expects a non-empty CV_8UC3 BGR image";
         return false;
     }
     int rh = 0, rw = 0;
     if (set_.adaptive) {
-        det_resize_shape_policy(bgr.rows, bgr.cols, set_, &rh, &rw);
+        det_resize_shape_policy(bgr.rows, bgr.cols, set_, &rh, &rw, allow_min_short);
     } else if (!det_resize_shape(bgr.rows, bgr.cols, set_.limit_side_len, set_.limit_type, &rh,
                                  &rw, err)) {
         return false;
     }
+    return prepare_dims(bgr, rw, rh, input, pw, ph);
+}
+
+double Detector::policy_ratio(const cv::Mat& bgr, bool allow_min_short) const {
+    int rh = 0, rw = 0;
+    if (set_.adaptive) {
+        det_resize_shape_policy(bgr.rows, bgr.cols, set_, &rh, &rw, allow_min_short);
+    } else if (!det_resize_shape(bgr.rows, bgr.cols, set_.limit_side_len, set_.limit_type, &rh,
+                                 &rw, nullptr)) {
+        return 1.0;
+    }
+    return bgr.cols > 0 ? static_cast<double>(rw) / bgr.cols : 1.0;
+}
+
+bool Detector::prepare_scaled(const cv::Mat& bgr, double ratio, ncnn::Mat* input, int* pw,
+                              int* ph, std::string* err) const {
+    if (bgr.empty() || bgr.type() != CV_8UC3) {
+        if (err) *err = "detector expects a non-empty CV_8UC3 BGR image";
+        return false;
+    }
+    const int rh = std::max(static_cast<int>(std::nearbyint(bgr.rows * ratio / 32.0)) * 32, 32);
+    const int rw = std::max(static_cast<int>(std::nearbyint(bgr.cols * ratio / 32.0)) * 32, 32);
+    return prepare_dims(bgr, rw, rh, input, pw, ph);
+}
+
+bool Detector::prepare_dims(const cv::Mat& bgr, int rw, int rh, ncnn::Mat* input, int* pw,
+                            int* ph) const {
     cv::Mat resized;
-    cv::resize(bgr, resized, cv::Size(rw, rh), 0, 0, cv::INTER_LINEAR);
+    resize_u8(bgr, resized, cv::Size(rw, rh), cv::INTER_LINEAR);
 
     // LUTs reproduce numpy float32 (pixel/255 - mean) / std.
     static const float kMean[3] = {0.485f, 0.456f, 0.406f};
@@ -895,16 +938,30 @@ bool Detector::infer(const ncnn::Mat& input, ncnn::Mat* pred, std::string* err) 
         mnn_active_ = false;
     }
 #endif
-    ncnn::Extractor ex = net_.create_extractor();
-    if (ex.input(set_.input_blob.c_str(), input) != 0) {
-        if (err) *err = "detector input blob '" + set_.input_blob + "' not found";
-        return false;
+    bool ok = true;
+    {
+        ncnn::Extractor ex = net_.create_extractor();
+        if (own_pool_) {
+            ex.set_blob_allocator(&pool_);
+            ex.set_workspace_allocator(&pool_);
+        }
+        ncnn::Mat out;
+        if (ex.input(set_.input_blob.c_str(), input) != 0) {
+            if (err) *err = "detector input blob '" + set_.input_blob + "' not found";
+            ok = false;
+        } else if (ex.extract(set_.output_blob.c_str(), out) != 0) {
+            if (err) *err = "detector output blob '" + set_.output_blob + "' not found";
+            ok = false;
+        } else {
+            *pred = own_pool_ ? out.clone() : out;  // the map must not hold a pool block
+            if (pred->empty()) {
+                if (err) *err = "detector: out of memory";
+                ok = false;
+            }
+        }
     }
-    if (ex.extract(set_.output_blob.c_str(), *pred) != 0) {
-        if (err) *err = "detector output blob '" + set_.output_blob + "' not found";
-        return false;
-    }
-    return true;
+    if (own_pool_) pool_.shrink(pool_keep_);
+    return ok;
 }
 
 bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,

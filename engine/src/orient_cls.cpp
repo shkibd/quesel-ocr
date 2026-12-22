@@ -100,7 +100,7 @@ bool OrientClassifier::init(const std::string& dir, bool fp16, bool vulkan,
     if (impl_->idx180 < 0 && impl_->num_classes == 2) impl_->idx180 = 1;
 
     impl_->net.opt.num_threads = 1;
-    apply_net_options(impl_->net.opt, omp_blocktime);
+    apply_net_options(impl_->net.opt, omp_blocktime, NetRole::kClassifier);
     impl_->net.opt.use_fp16_packed = fp16;
     impl_->net.opt.use_fp16_storage = fp16;
     impl_->net.opt.use_fp16_arithmetic = fp16;
@@ -133,7 +133,7 @@ bool OrientClassifier::prepare(const cv::Mat& bgr, ncnn::Mat* in_out,
     const int H = impl_->img_h, W = impl_->img_w;
     cv::Mat resized;
     // PaddleOCR ResizeImage with size [W, H]: a direct stretch, no aspect kept.
-    cv::resize(bgr, resized, cv::Size(W, H), 0, 0, cv::INTER_LINEAR);
+    resize_u8(bgr, resized, cv::Size(W, H), cv::INTER_LINEAR);
 
     ncnn::Mat in(W, H, 3);
     for (int c = 0; c < 3; ++c) {

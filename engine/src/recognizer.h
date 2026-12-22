@@ -20,11 +20,13 @@ namespace quesel_ocr {
 struct RecSettings {
     int img_h = 48;
     int img_w_max = 320;
+    // Horizontal stretch of the input (cfg rec_w_scale). Compact scripts such as Urdu
+    // Nastaliq have more letters per line height than the reader has output steps.
+    double w_scale = 1.0;
     int num_classes = 0;
     bool use_space = false;
     bool rtl = false;  // model emits visual left-to-right order; reverse to logical
     bool strip_ar_marks = false;  // drop Arabic harakat/tatweel (model hallucinates)
-    bool ascii_digits = false;    // map Arabic-Indic digits to ASCII digits
     std::string input_blob = "in0";
     std::string output_blob = "out0";
     std::vector<std::string> chars;
@@ -53,6 +55,7 @@ struct RecOutcome {
     float peak_min_prob = 0.f;
     float peak_min_margin = 0.f;
     bool ok = false;
+    bool tesseract = false;
     int resized_width = 0;  // resized input width before padding
     int padded_width = 0;   // input width actually fed to the network
     int num_frames = 0;     // output frame count T
@@ -64,6 +67,10 @@ struct RecOutcome {
     // it (Tesseract); the Arabic space corrector then leaves the line alone.
     std::vector<int> text_span;
 };
+
+// Writes text and text_span from chars (visual left-to-right order). rtl: logical order for
+// lines with right-to-left letters; strip_ar_marks: without harakat and tatweel.
+void spell_text(bool rtl, bool strip_ar_marks, RecOutcome* outcome);
 
 // Tesseract reader preprocessing options (TessOptions) are part of the public
 // API in quesel_ocr/quesel_ocr.h; a reader directory with tess.txt uses them.
@@ -143,6 +150,11 @@ public:
     // blocks (they are kept for reuse and otherwise grow with every new crop
     // size).  Loaded readers stay loaded.
     void trim();
+
+    // Waits until idle, then unloads the least recently used readers until at most `keep`
+    // besides the base reader are loaded; returns their directories. A reader loads again
+    // when submit_reader() names it.
+    std::vector<std::string> drop_readers(size_t keep);
 
     // Cumulative time spent loading reader models (used for the load stage).
     double load_ms() const;

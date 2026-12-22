@@ -51,6 +51,11 @@ std::string split_arabic_ltr(const std::string& s);
 // decoder that keeps a text -> CTC span map).
 bool arabic_ltr_split_pair(uint32_t a, uint32_t b);
 
+// A clause mark that belongs to the text before it is directly followed by the next word:
+// "a,b" or "a;b" between letters, "a,b" or "a.b" before a Hangul syllable. A space goes between
+// the mark and `next`. Not for Chinese and Japanese, which write no space there.
+bool clause_split(uint32_t prev, uint32_t mark, uint32_t next);
+
 // The same split for two adjacent characters (UTF-8) of a right-to-left line in
 // visual left-to-right order, as CTC spans come out of the reader.
 bool arabic_ltr_boundary_visual(const std::string& left, const std::string& right);

@@ -37,6 +37,7 @@ const CliFlag kCliFlags[] = {
     {"--images", true},      {"--out", true},         {"--warmup", true},
     {"--repeats", true},     {"--chars", false},      {"--line-list", true},
     {"--dump-crops", true},  {"--line-pad-frac", true}, {"--profile", true},
+    {"--probe-layout", true}, {"--probe-rounds", true}, {"--gap-ms", true},
     {"--model-root", true},  {"--device-auto", false}, {"-h", false},           {"--help", false},
 };
 
@@ -250,6 +251,43 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->det_small_max_long = int_arg(value("--small-max-long"), a);
             } else if (a == "--max-aspect") {
                 opts->det_max_aspect = dbl("--max-aspect");
+            } else if (a == "--det-collapse-bands") {
+                opts->det_collapse_bands = int_arg(value("--det-collapse-bands"), a);
+                if (opts->det_collapse_bands < 0) bad(a);
+            } else if (a == "--det-collapse-keep") {
+                opts->det_collapse_keep = int_arg(value("--det-collapse-keep"), a);
+                if (opts->det_collapse_keep < 2) bad(a);
+            } else if (a == "--screen-blocks") {
+                opts->det_screen_blocks = int_arg(value("--screen-blocks"), a);
+                if (opts->det_screen_blocks < 0) bad(a);
+            } else if (a == "--screen-block-max-ratio") {
+                opts->det_block_max_ratio = dbl("--screen-block-max-ratio");
+                if (opts->det_block_max_ratio <= 0.0) bad(a);
+            } else if (a == "--screen-block-gain") {
+                opts->det_block_gain = dbl("--screen-block-gain");
+            } else if (a == "--photo-first-scale") {
+                opts->det_photo_first = dbl("--photo-first-scale");
+                if (opts->det_photo_first < 0.0 || opts->det_photo_first > 1.0) bad(a);
+            } else if (a == "--photo-max-flat") {
+                opts->det_photo_max_flat = dbl("--photo-max-flat");
+                if (opts->det_photo_max_flat < 0.0 || opts->det_photo_max_flat > 1.0) bad(a);
+            } else if (a == "--photo-small-px") {
+                opts->det_photo_small_px = dbl("--photo-small-px");
+            } else if (a == "--cls-window") {
+                opts->cls_window_aspect = dbl("--cls-window");
+            } else if (a == "--screen-block-photo") {
+                opts->det_block_photo = int_arg(value("--screen-block-photo"), a) != 0;
+            } else if (a == "--det-collapse-tol") {
+                opts->det_collapse_tol = int_arg(value("--det-collapse-tol"), a);
+                if (opts->det_collapse_tol < 0 || opts->det_collapse_tol > 255) bad(a);
+            } else if (a == "--screen-min-bands") {
+                opts->det_screen_min_needs_bands = int_arg(value("--screen-min-bands"), a) != 0;
+            } else if (a == "--screen-landscape") {
+                opts->det_screen_landscape = int_arg(value("--screen-landscape"), a) != 0;
+            } else if (a == "--screen-min-aspect") {
+                opts->det_screen_min_aspect = dbl("--screen-min-aspect");
+            } else if (a == "--screen-min-short") {
+                opts->det_screen_min_short = int_arg(value("--screen-min-short"), a);
             } else if (a == "--photo-long-cap") {
                 opts->det_photo_long_cap = int_arg(value("--photo-long-cap"), a);
             } else if (a == "--pixel-budget") {
@@ -564,6 +602,18 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->cascade_threads = v;
             } else if (a == "--pin-workers") {
                 opts->pin_workers = int_arg(value("--pin-workers"), a) != 0;
+            } else if (a == "--perf-hint") {
+                const int v = int_arg(value("--perf-hint"), a);
+                if (v < 0 || v > 2) bad(a);
+                opts->perf_hint = v;
+            } else if (a == "--perf-hint-target-ms") {
+                const int v = int_arg(value("--perf-hint-target-ms"), a);
+                if (v < 1) bad(a);
+                opts->perf_hint_target_ms = v;
+            } else if (a == "--perf-hint-tick-ms") {
+                const int v = int_arg(value("--perf-hint-tick-ms"), a);
+                if (v < 0) bad(a);
+                opts->perf_hint_tick_ms = v;
             } else if (a == "--preload-readers") {
                 opts->preload_readers = int_arg(value("--preload-readers"), a) != 0;
             } else if (a == "--route-keep-conf-other") {
@@ -576,12 +626,21 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->route_keep_conf = d;
             } else if (a == "--top2-page-evidence") {
                 opts->top2_page_evidence = value("--top2-page-evidence") != "0";
+            } else if (a == "--new-script-base-veto") {
+                const double d = dbl("--new-script-base-veto");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->new_script_base_veto = d;
+            } else if (a == "--kana-top1-evidence") {
+                opts->kana_top1_evidence = int_arg(value("--kana-top1-evidence"), a) != 0;
             } else if (a == "--page-prior") {
                 opts->page_prior = int_arg(value("--page-prior"), a) != 0;
             } else if (a == "--page-prior-share") {
                 const double d = dbl("--page-prior-share");
                 if (d < 0.0 || d > 1.0) bad(a);
                 opts->page_prior_share = d;
+            } else if (a == "--page-prior-strong") {
+                opts->page_prior_strong = int_arg(value("--page-prior-strong"), a);
+                if (opts->page_prior_strong < 0) bad(a);
             } else if (a == "--page-prior-below") {
                 const double d = dbl("--page-prior-below");
                 if (d < 0.0 || d > 1.01) bad(a);
@@ -615,6 +674,44 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->reread_skip_det = d;
             } else if (a == "--rec-ckb") {
                 opts->rec_ckb_dir = mpath(value("--rec-ckb"));
+            } else if (a == "--rec-arabic-numbers") {
+                opts->rec_arabic_numbers_dir = mpath(value("--rec-arabic-numbers"));
+            } else if (a == "--rec-arabic-ext") {
+                opts->rec_arabic_ext_dir = mpath(value("--rec-arabic-ext"));
+            } else if (a == "--arabic-ext-below") {
+                opts->arabic_ext_below = static_cast<float>(dbl("--arabic-ext-below"));
+            } else if (a == "--arabic-ext-min") {
+                opts->arabic_ext_min = static_cast<float>(dbl("--arabic-ext-min"));
+            } else if (a == "--arabic-ext-margin") {
+                opts->arabic_ext_margin = static_cast<float>(dbl("--arabic-ext-margin"));
+            } else if (a == "--arabic-ext-keep") {
+                opts->arabic_ext_keep = static_cast<float>(dbl("--arabic-ext-keep"));
+            } else if (a == "--ascii-digits") {
+                opts->ascii_digits = int_arg(value("--ascii-digits"), a) != 0;
+            } else if (a == "--lang-route") {
+                opts->lang_route_dir = mpath(value("--lang-route"));
+            } else if (a == "--lang-rec") {
+                const std::string v = value("--lang-rec");
+                const size_t eq = v.find('=');
+                if (eq == std::string::npos || eq == 0 || eq + 1 == v.size()) bad(a);
+                opts->lang_rec_dirs[v.substr(0, eq)] = mpath(v.substr(eq + 1));
+            } else if (a == "--flat-rec") {
+                const std::string v = value("--flat-rec");
+                const size_t eq = v.find('=');
+                if (eq == std::string::npos || eq == 0 || eq + 1 == v.size()) bad(a);
+                opts->flat_rec_dirs[v.substr(0, eq)] = mpath(v.substr(eq + 1));
+            } else if (a == "--flat-rec-share") {
+                const double d = dbl("--flat-rec-share");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->flat_rec_share = d;
+            } else if (a == "--lang-min-words") {
+                const int v = int_arg(value("--lang-min-words"), a);
+                if (v < 1) bad(a);
+                opts->lang_min_words = v;
+            } else if (a == "--lang-min-share") {
+                const double d = dbl("--lang-min-share");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->lang_min_share = d;
             } else if (a == "--ckb-min-lines") {
                 const int v = int_arg(value("--ckb-min-lines"), a);
                 if (v < 0) bad(a);
@@ -640,6 +737,10 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 const int v = int_arg(value("--pool-cap-mb"), a);
                 if (v < 0) bad(a);
                 opts->pool_cap_mb = v;
+            } else if (a == "--max-readers") {
+                const int v = int_arg(value("--max-readers"), a);
+                if (v < 0) bad(a);
+                opts->max_readers = v;
             } else if (a == "--fp32-models") {
                 opts->fp32_models = value("--fp32-models");
             } else if (a == "--int8-models") {

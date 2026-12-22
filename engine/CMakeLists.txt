@@ -57,12 +57,16 @@ set(QUESEL_OCR_SOURCES
     src/ctc_align.cpp
     src/ar_space.cpp
     src/ar_lexicon.cpp
+    src/lang_route.cpp
+    src/number_merge.cpp
     src/ar_crop.cpp
     src/restack.cpp
     src/lineseg.cpp
     src/pipeline.cpp
     src/jsonl.cpp
-    src/rec_lines.cpp)
+    src/rec_lines.cpp
+    src/probe.cpp
+    src/perf_hint.cpp)
 
 add_library(quesel_ocr STATIC ${QUESEL_OCR_SOURCES})
 target_include_directories(quesel_ocr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -101,6 +105,10 @@ if(QUESEL_OCR_ANDROID)
     target_link_libraries(quesel_ocr PUBLIC ${OpenCV_LIBS})
     target_compile_definitions(quesel_ocr PUBLIC QUESEL_OCR_ANDROID=1)
     add_compile_options(-O3 -fopenmp)
+    # add_compile_options reaches only targets declared after it, so the quesel_ocr library itself
+    # builds without -fopenmp (ncnn brings its own OpenMP). perf_hint.cpp needs it to find the
+    # detector's OpenMP threads for the performance hint session.
+    set_source_files_properties(src/perf_hint.cpp PROPERTIES COMPILE_OPTIONS "-fopenmp")
     option(QUESEL_OCR_STRIP "strip the Android executable" ON)
     add_link_options(-fopenmp -static-openmp)
     if(QUESEL_OCR_STRIP)
@@ -114,6 +122,11 @@ endif()
 
 add_executable(quesel_ocr_cli src/cli.cpp)
 target_link_libraries(quesel_ocr_cli PRIVATE quesel_ocr)
+
+# Also built for Android: only arm64 shows the read past the image it guards against.
+add_executable(test_resize_guard tests/test_resize_guard.cpp)
+target_link_libraries(test_resize_guard PRIVATE quesel_ocr)
+target_include_directories(test_resize_guard PRIVATE src)
 
 if(NOT QUESEL_OCR_ANDROID)
     enable_testing()
@@ -133,4 +146,19 @@ if(NOT QUESEL_OCR_ANDROID)
     target_link_libraries(test_bounded_pool PRIVATE quesel_ocr)
     target_include_directories(test_bounded_pool PRIVATE src)
     add_test(NAME bounded_pool COMMAND test_bounded_pool)
+    add_executable(test_collapse_map tests/test_collapse_map.cpp)
+    target_include_directories(test_collapse_map PRIVATE src)
+    add_test(NAME collapse_map COMMAND test_collapse_map)
+    add_executable(test_rtl_text tests/test_rtl_text.cpp src/util.cpp)
+    target_include_directories(test_rtl_text PRIVATE src include)
+    add_test(NAME rtl_text COMMAND test_rtl_text)
+    add_executable(test_lang_route tests/test_lang_route.cpp)
+    target_link_libraries(test_lang_route PRIVATE quesel_ocr)
+    target_include_directories(test_lang_route PRIVATE src)
+    add_test(NAME lang_route COMMAND test_lang_route)
+    add_executable(test_number_merge tests/test_number_merge.cpp)
+    target_link_libraries(test_number_merge PRIVATE quesel_ocr)
+    target_include_directories(test_number_merge PRIVATE src)
+    add_test(NAME number_merge COMMAND test_number_merge)
+    add_test(NAME resize_guard COMMAND test_resize_guard)
 endif()

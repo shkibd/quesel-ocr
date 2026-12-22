@@ -1,7 +1,7 @@
 # Model release format
 
 The models are not stored in git. Each release is a GitHub release with the tag
-`models-<version>` (for example `models-2026.12.19`) whose assets are one zip archive per
+`models-<version>` (for example `models-2026.12.22`) whose assets are one zip archive per
 model directory plus `profiles.zip`. `manifest.json` in this directory describes the release
 that matches this commit of the engine.
 
@@ -10,8 +10,8 @@ that matches this commit of the engine.
 ```jsonc
 {
   "format": 1,                       // bump = incompatible change; refuse unknown formats
-  "version": "2026.12.19",
-  "release_tag": "models-2026.12.19",
+  "version": "2026.12.22",
+  "release_tag": "models-2026.12.22",
   "engine_commit": "...",            // engine commit the models were measured with
   "url_template": "https://github.com/{owner}/{repo}/releases/download/{release_tag}/{archive}",
   "default_profile": "best",
@@ -64,9 +64,9 @@ ignores both.
 ## Building a release (maintainers)
 
 ```sh
-scripts/package_models.py --src /path/to/models --version 2026.12.19 \
-    --out dist/models-2026.12.19 --engine-commit $(git rev-parse HEAD)
-# upload dist/models-2026.12.19/* as the assets of the release models-2026.12.19,
+scripts/package_models.py --src /path/to/models --version 2026.12.22 \
+    --out dist/models-2026.12.22 --engine-commit $(git rev-parse HEAD)
+# upload dist/models-2026.12.22/* as the assets of the release models-2026.12.22,
 # commit models/manifest.json
 ```
 

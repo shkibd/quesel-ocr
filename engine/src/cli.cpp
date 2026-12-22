@@ -1,10 +1,12 @@
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <opencv2/opencv.hpp>
@@ -29,13 +31,15 @@ void usage(FILE* f) {
         "                 [--profile FILE --model-root DIR] [--device-auto]\n"
         "                 [--det-photo DIR]\n"
         "                 [--limit-type min|max] [--limit-side N] [--threads N]\n"
+        "                 [--probe-layout IMAGE [--probe-rounds N]]\n"
         "                 [--rec-workers N] [--fp16 0|1] [--vulkan-det 0|1]\n"
         "                 [--vulkan-rec 0|1] [--big-cores 0|1] [--omp-blocktime N]\n"
         "                 [--rec-omp-blocktime N]\n"
         "                 [--cls-pool -1|0|1|2] [--sched new|legacy]\n"
-        "                 [--warmup W] [--repeats R]\n"
+        "                 [--warmup W] [--repeats R] [--gap-ms MS]\n"
         "                 [--script-cls DIR] [--rec-<script> DIR ...]\n"
-        "                 [--rec-ckb DIR] [--ckb-min-lines N]\n"
+        "                 [--rec-ckb DIR] [--ckb-min-lines N] [--ascii-digits 0|1]\n"
+        "                 [--rec-arabic-numbers DIR] [--rec-arabic-ext DIR] [--arabic-ext-below F] [--arabic-ext-margin F] [--arabic-ext-min F] [--arabic-ext-keep F]\n"
         "                 [--ckb-route-lex DIR] [--ckb-route-lex-margin F] [--ckb-route-lex-oov F]\n"
         "                 [--cls-top2-thresh F] [--cls-kana-thresh F] [--kana-cand-below F]\n"
         "                 [--top2-page-evidence 0|1]\n"
@@ -46,6 +50,7 @@ void usage(FILE* f) {
         "                 [--min-conf F] [--min-conf-short F] [--min-conf-routed F]\n"
         "                 [--route-keep-conf F] [--route-keep-conf-other F]\n"
         "                 [--preload-readers 0|1] [--pin-workers 0|1]\n"
+        "                 [--perf-hint 0|1|2] [--perf-hint-target-ms MS] [--perf-hint-tick-ms MS]\n"
         "                 [--cascade-threads N] [--cascade-routed 0|1] [--cascade-revive-conf F]\n"
         "                 [--filter-symbols 0|1] [--reread-min-crop N] [--reread-skip-det F]\n"
         "                 [--det-policy fixed|adaptive] [--long-cap N] [--short-side N]\n"
@@ -183,6 +188,9 @@ int main(int argc, char** argv) {
     std::string rec_list;
     double rec_pad_frac = 0.0;
     std::string dump_crops;
+    std::string probe_image;
+    int probe_rounds = 3;
+    int gap_ms = 0;
     for (size_t i = 0; i < unknown.size(); ++i) {
         const std::string& a = unknown[i];
         if (a == "--images") {
@@ -207,6 +215,18 @@ int main(int argc, char** argv) {
             dump_crops = unknown[++i];
         } else if (a == "--line-pad-frac") {
             rec_pad_frac = std::atof(unknown[++i].c_str());
+        } else if (a == "--gap-ms") {
+            if (!quesel_ocr::parse_int(unknown[++i], &gap_ms)) {
+                std::fprintf(stderr, "bad --gap-ms value\n");
+                return 2;
+            }
+        } else if (a == "--probe-layout") {
+            probe_image = unknown[++i];
+        } else if (a == "--probe-rounds") {
+            if (!quesel_ocr::parse_int(unknown[++i], &probe_rounds)) {
+                std::fprintf(stderr, "bad --probe-rounds value\n");
+                return 2;
+            }
         } else {
             std::fprintf(stderr, "unknown argument: %s\n", a.c_str());
             usage(stderr);
@@ -233,6 +253,24 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: no images in %s\n", images_path.c_str());
             return 1;
         }
+    }
+
+    if (!probe_image.empty()) {
+        // First-launch layout probe (probe_cpu_layout): replaces the thread layout.
+        cv::Mat page = cv::imread(probe_image, cv::IMREAD_COLOR);
+        quesel_ocr::ProbeResult pr;
+        const auto t0 = std::chrono::steady_clock::now();
+        err = quesel_ocr::probe_cpu_layout(&opts, page, probe_rounds, &pr);
+        const double probe_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (!err.empty()) {
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+            return 1;
+        }
+        for (const quesel_ocr::LayoutTiming& l : pr.layouts)
+            std::fprintf(stderr, "probe: %-14s threads=%d rec_workers=%d big_cores=%d pin=%d median=%.1f ms\n",
+                         l.name.c_str(), l.threads, l.rec_workers, l.big_cores ? 1 : 0,
+                         l.pin_workers ? 1 : 0, l.median_ms);
+        std::fprintf(stderr, "probe: chose %s (%.1f s)\n", pr.chosen.c_str(), probe_s);
     }
 
     std::fprintf(stderr,
@@ -348,6 +386,9 @@ int main(int argc, char** argv) {
             }
         }
 
+        // --gap-ms: idle time before each timed image, so the CPU clocks drop as they do between
+        // two user requests in an app (cold-burst latency).
+        if (gap_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(gap_ms));
         std::vector<double> latencies;
         std::vector<quesel_ocr::StageTimes> stage_runs;
         quesel_ocr::ImageResult result;

@@ -43,11 +43,20 @@ public:
     // Split classify() into preprocessing (BGR -> grayscale 32x256 input) and
     // network evaluation so callers can share one prepared input between two
     // classifiers with the same input shape and attach per-thread allocators.
-    bool prepare(const cv::Mat& bgr, ncnn::Mat* in, std::string* err) const;
+    // `whole_line` ignores the window (see set_window_aspect).
+    bool prepare(const cv::Mat& bgr, ncnn::Mat* in, std::string* err,
+                 bool whole_line = false) const;
     bool classify_prepared(const ncnn::Mat& in, ScriptPrediction* pred,
                            ncnn::UnlockedPoolAllocator* blob_alloc,
                            ncnn::UnlockedPoolAllocator* ws_alloc,
                            std::string* err) const;
+
+    // Lines wider than `aspect` times their height are classified on their
+    // middle part of that aspect instead of being shrunk to fit the input
+    // width (a 911x48 line became 256x13). 0 = whole line.
+    void set_window_aspect(double aspect);
+    // True when prepare() cuts this line to its window.
+    bool is_windowed(const cv::Mat& bgr) const;
 
     const std::vector<std::string>& classes() const;
     int img_h() const;

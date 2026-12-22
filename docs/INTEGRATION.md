@@ -1,7 +1,10 @@
 # Integrating quesel-ocr into an Android app
 
-State: 19 Dec 2026 (models release 2026.12.19). Later releases keep the same API and profile
-files and change only models, flags and engine internals.
+State: 22 Dec 2026 (models release 2026.12.22). Drops keep the same API and profile files and only change models, flags and
+engine internals. New in this drop (`docs/MODEL-CHANGES.md`, "Full re-check"): a **crash fix that every
+integration needs** (OpenCV resize, section 2), a better photo detector in `best`, a full Cyrillic
+reader, page-language readers for Vietnamese, Azerbaijani, Romanian and Turkish, Tesseract for
+Devanagari pages, a new reader for Persian, Urdu, Pashto, Sindhi and Uyghur pages, and script routing that no longer leaves whole pages with the wrong reader.
 
 ## 1. What you get
 
@@ -9,8 +12,8 @@ files and change only models, flags and engine internals.
   Runs on the CPU with ncnn (fp16 on ARMv8.2+), Android arm64-v8a, API 28+.
 - `engine/profiles/{fast,best,accurate}.txt`: the tuned settings (section 4).
 - Model directories (section 5), downloadable from the GitHub release named in
-  `models/manifest.json`: 148 MB of zip archives for all three profiles (215 MB unpacked),
-  including 106 MB (unpacked) of Tesseract LSTM readers for 17 scripts PaddleOCR does not cover.
+  `models/manifest.json`: 160 MB of zip archives for all three profiles (230 MB unpacked),
+  including 116 MB (unpacked) of Tesseract LSTM readers (17 scripts PaddleOCR does not cover, Devanagari pages, Vietnamese).
 - `docs/MODEL-CHANGES.md`: every change made to a model, with results.
 - `engine/README.md`: every option and the design notes behind it.
 
@@ -22,7 +25,7 @@ Dependencies (all permissive licences):
 |---|---|---|---|
 | ncnn | 20261020, stock, CPU + Vulkan build | BSD-3-Clause | Vulkan is not used by the profiles; a CPU-only ncnn build works |
 | opencv-mobile | 4.14.0 (release v38; core, imgproc) | Apache-2.0 | only resize, warp and colour conversion are used |
-| Tesseract | 5.5.1 + leptonica | Apache-2.0 / BSD-2-Clause | optional (`QUESEL_OCR_TESS=ON`); needed for the 17 extra scripts |
+| Tesseract | 5.5.1 + leptonica | Apache-2.0 / BSD-2-Clause | optional (`QUESEL_OCR_TESS=ON`); needed for the 17 extra scripts, Vietnamese and Devanagari pages |
 | MNN | 3.x | Apache-2.0 | optional (`QUESEL_OCR_MNN`); GPU detector, not used by the profiles: build with `-DQUESEL_OCR_MNN=OFF` |
 
 `scripts/fetch_deps.sh [--tess]` downloads and builds them into `third_party/`, pinned by
@@ -39,6 +42,13 @@ cmake -S engine -B build -G Ninja \
 ```
 
 The library links ncnn with OpenMP (static libomp from the NDK).
+
+**Crash in OpenCV 4.13/4.14 on arm64.** `cv::resize` (bilinear, 8-bit, 3 channels) reads up to one row past the
+end of the source image (KleidiCV 26.03, OpenCV issue 29794). When that memory is not mapped, the app
+dies with SIGSEGV; it was seen on an Exynos 850 and can happen on any arm64 phone. The engine goes
+through `resize_u8()` (`engine/src/cv_compat.h`), which adds spare rows. Engine versions before
+22 Dec 2026 do not have it. App code that calls `cv::resize` on 3-channel images itself needs the
+same guard. `engine/tests/test_resize_guard.cpp` checks it on a phone.
 
 ## 3. API
 
@@ -72,14 +82,16 @@ for (const auto& line : r.lines)          // line.text, line.points (quad), line
   download it and read again. A new `init()` picks up newly downloaded models.
 - Text is in logical order (Arabic, Hebrew right to left as typed); line and word boxes are
   quads in image pixels.
+- Digits come out as printed since 22 Dec: Eastern Arabic and Persian digits stay "٢٠٢٦" / "۲۰۲۶" (they were turned
+  into 0-9 before). `ascii_digits` (`--ascii-digits 1`) gives the old form.
 
 ## 4. Profiles
 
 | profile | use it for | what it does |
 |---|---|---|
-| fast | weak phones (Snapdragon 6xx, Exynos 850, Helio G) and live/continuous capture | one reading per line with the right reader for its script; no re-reads; Arabic-script word spacing corrected |
-| best | the default on mid and high-end phones | fast + low-confidence lines re-read by the larger v6 small reader and upside down (180 degrees) |
-| accurate | an explicit "read harder" action | best + the larger detector on photos (not on screenshots) + rescue re-reads of tall and light-on-dark lines |
+| fast | weak phones (Snapdragon 6xx, Exynos 850, Helio G) and live/continuous capture | one reading per line with the right reader for its script; no re-reads except on pages in Vietnamese, Azerbaijani, Romanian, Turkish, Persian, Urdu, Pashto, Sindhi or Uyghur; Arabic-script word spacing corrected |
+| best | the default on mid and high-end phones | fast + low-confidence lines re-read by the larger v6 small reader and upside down (180 degrees); the larger detector on photos and on pictures inside screenshots |
+| accurate | an explicit "read harder" action | best + every line also read by the larger reader + rescue re-reads of tall and light-on-dark lines |
 
 All three profiles also correct the spaces in Arabic-script lines (`--ar-space-fix` with the
 `lex_ar_v1` word table) and decide Kurdish pages from the Arabic and Sorani word tables
@@ -93,19 +105,56 @@ Snapdragon 865) it reads with one thread per big core on the big cores only, oth
 one thread per core (Snapdragon 845, Snapdragon 662, all-little Exynos 850). The rule comes from three
 phones (section 6); override `rec_workers` / `big_cores` if a phone measures better otherwise.
 
-Accuracy (word F1 per image, BOW_f1_image, measured on the host; set names are the
-maintainers' evaluation sets, not published; phone results are within about 0.004):
+**Self-probe for phones nobody measured (20 Dec).** The rule above is a starting point, not
+the best layout everywhere: on a Tensor G4 phone (1x X4 + 3x A720 + 4x A520) it was 21-24 %
+slower than pinning the reader threads to the fast cores and using 2 detector threads, while
+on the Snapdragon 845 and the Snapdragon 662 those same changes were slower. So call
+`probe_cpu_layout(&opts, page, 2, &result)` once (after `load_profile`, on a background thread,
+with an ordinary screenshot the app has just read, ideally one with 20-50 lines) and cache
+`opts.threads`, `rec_workers`, `big_cores`, `pin_workers` per device + engine version. It times
+the default and up to four alternatives (pinned workers; one detector thread fewer; half the
+detector threads; on big.LITTLE, all cores), twice in alternating order, and switches only for
+a gain of at least 10 %. Measured with 3 rounds, before the performance hint: Tensor G4 phone
+13.6 s, picks pinned + 2 threads (realdev p50 377 -> 286-298 ms, same output); Snapdragon 845 12.2 s,
+keeps the default; Snapdragon 662 32 s, keeps the default. With the hint on (default since
+20 Dec) every Tensor G4 layout was within 8 % on the probe page (about 10 s); one of two probes
+picked all cores at 7.7 %, which was 11-15 % slower on cold realdev40 (285-295 vs 247-265 ms),
+hence the 10 % bar (was 5 %). With 2 rounds it costs about a quarter less. CLI: `--probe-layout IMAGE
+[--probe-rounds N]`.
+
+**Android performance hint (20 Dec, on by default).** `opts.perf_hint` wraps every
+`Engine::run` in an ADPF `APerformanceHint` session over the engine's own threads (reader
+workers, classifier pool, the calling thread and its OpenMP team; never the app's UI threads),
+target `perf_hint_target_ms` (33), elapsed time reported every `perf_hint_tick_ms` (50) during
+the run and at its end, plus `notifyWorkloadSpike` at the start (mode 2, API 36+). Without it
+the CPU clocks are still low when a read starts after the user has been idle. Tensor G4 phone: cold
+reads (3 s idle) p50 498-525 -> 248-266 ms, warm realdev p50 337-375 -> 210-228 ms, same
+output. Phones
+whose vendor power HAL has no hint sessions (Snapdragon 845, the Snapdragon 662 GSI) get no session and
+run as before. Run the probe with the hint on (the default): on the Tensor G4 it then keeps the
+default layout, which is faster than pinning once the hint is on. CLI: `--perf-hint 0|1|2`,
+`--perf-hint-target-ms MS`, `--perf-hint-tick-ms MS`.
+
+Accuracy (word F1 per image, measured on the host, 22 Dec; set names are the maintainers'
+evaluation sets, not published; phone results are within about 0.005):
 
 | set | fast | best | accurate |
 |---|---:|---:|---:|
-| screenshots (realdev, 240) | 0.7347 | 0.7373 | 0.7379 |
-| web pages (web_51nb, 62) | 0.6710 | 0.7036 | |
-| hard memes (meme_hard, 240, synthetic) | 0.8647 | 0.8827 | |
-| held-out screens (bench300) | | 0.7342 | |
-| held-out multi-script (cts200) | | 0.8636 | |
-| Arabic scene photos | 0.6618 | 0.6694 | 0.6763 |
-| Japanese scene photos | | 0.4877 | 0.5231 |
-| Kurdish scene photos | 0.3807 | 0.4302 | 0.4624 |
+| screenshots (realdev, 240) | 0.7287 | 0.7341 | 0.7346 |
+| app screens (rico, 134) | 0.8638 | 0.8680 | 0.8678 |
+| hard memes (meme_hard, 240, synthetic) | 0.8827 | 0.9005 | 0.9040 |
+| Chinese web pages (web_51nb, 62) | 0.6696 | 0.7016 | 0.7357 |
+| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8415 | 0.8426 | 0.8429 |
+| web pages, 28 languages (web_lang2, 56) | 0.8256 | 0.8271 | 0.8301 |
+| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7408 | 0.7407 | 0.7416 |
+| held-out screens (bench300) | 0.7325 | 0.7350 | 0.7361 |
+| held-out multi-script (cts200) | 0.9035 | 0.9011 | 0.8953 |
+| Latin street photos (scene_latin, 40) | 0.6862 | 0.7388 | 0.7397 |
+| Arabic scene photos | 0.6624 | 0.6744 | 0.6717 |
+| Japanese scene photos | 0.4797 | 0.5202 | 0.5253 |
+| Kurdish scene photos (scene_kurdish) | 0.3922 | 0.4558 | 0.4621 |
+
+Every set, old against new: `docs/MODEL-CHANGES.md`, "Final gate".
 
 Speed and memory per phone: section 6.
 
@@ -122,13 +171,19 @@ first time a page needs them, so the app can ship a core set and download the re
 | textline_ori_x025 | 0.9 | best, accurate | Apache-2.0 (PaddleOCR) |
 | v6_small_rec_fg | 20.2 | Japanese kana pages; re-reads in best/accurate | Apache-2.0, graph changed |
 | v5_packs_ip/ocr-latin | 7.6 | accented Latin languages | Apache-2.0, graph changed |
-| v5_packs_ip/ocr-{arabic,cyrillic,devanagari,greek,thai} | 7.4-7.6 each | that script | Apache-2.0, graph changed |
+| v5_packs_ip/ocr-{arabic,devanagari,greek,thai} | 7.4-7.6 each | that script | Apache-2.0, graph changed |
+| cyrillic_all_rec | 7.7 | Cyrillic (all languages; replaces v5_packs_ip/ocr-cyrillic) | Apache-2.0 (PaddleOCR `cyrillic_PP-OCRv5_mobile_rec`), graph changed |
+| lang_route_v3 | 0.04 | page language (all profiles; optional) | ours, word lists from Tatoeba (CC BY 2.0 FR) and Wikipedia word counts |
+| tess_vie | 0.5 | Vietnamese pages | Apache-2.0 (tessdata_fast) |
+| tess_devanagari | 18 | Devanagari web pages and screens (photos use v5_packs_ip/ocr-devanagari) | Apache-2.0 (tessdata_fast) |
 | v5_packs_ip/ocr-korean | 12.8 | Korean | Apache-2.0, graph changed |
-| ckb28_rec | 7.6 | Sorani Kurdish pages | ours, fine-tuned from PaddleOCR Arabic on Wikipedia text (CC BY-SA 4.0) and OFL fonts |
-| v6_small_det_fg | 9.4 | accurate profile only | Apache-2.0, graph changed |
+| ckb28_rec | 7.6 | Sorani Kurdish pages; the numbers in Arabic-script lines | ours, fine-tuned from PaddleOCR Arabic on Wikipedia text (CC BY-SA 4.0) and OFL fonts |
+| arx113_rec | 7.6 | Persian, Urdu (Nastaliq too), Punjabi, Pashto, Sindhi and Uyghur pages | ours, fine-tuned from PaddleOCR Arabic on Wikipedia text (CC BY-SA 4.0) and OFL fonts |
+| v6_small_det_fg | 9.4 | best, accurate: photos and pictures inside screenshots | Apache-2.0, graph changed |
 | lex_ar_v1 | 3.6 | Arabic word spacing (all profiles; optional: without it the corrector uses the image evidence only, and each result lists it in `missing_models`) | ours, word/bigram counts from HPLT 2.0 cleaned Arabic (CC0 1.0) |
 | lex_ckb_v1 | 1.9 | Kurdish page decision (all profiles; optional like lex_ar_v1: without it only the Kurdish-letter rule decides, and each result lists it in `missing_models`) | ours, word/bigram counts from HPLT 2.0 cleaned Sorani (CC0 1.0) |
-| tess/<script> (17) | 106 total | Armenian, Bengali, Ethiopic, Georgian, Gujarati, Gurmukhi, Hebrew, Kannada, Khmer, Lao, Malayalam, Myanmar, Oriya, Sinhala, Tamil, Telugu, Tibetan | Apache-2.0 (tessdata_fast) |
+| tess/<script> (8) | 50 total | Armenian, Bengali, Georgian, Hebrew, Myanmar, Oriya, Tamil, Tibetan | Apache-2.0 (tessdata_fast) |
+| tess_int/<script> (9) | 47 total | Ethiopic, Gujarati, Gurmukhi, Kannada, Khmer, Lao, Malayalam, Sinhala, Telugu | Apache-2.0 (tessdata_best with integer weights; Khmer: tessdata_fast) |
 
 "Graph changed" means the weights are the stock weights; only the ncnn graph was rewritten
 for speed (fast GELU, SE blocks as InnerProduct). Details in `docs/MODEL-CHANGES.md`.
@@ -150,24 +205,67 @@ when `ImageResult::missing_models` names a directory, then call `init()` again.
 
 ## 6. Speed and memory per phone
 
+**22 Dec build against the 19 Dec drop** (`best`; p50 / mean ms per image; same phone, alternating runs, 40 images per set
+unless a phone was too slow for that):
+
+| set | Snapdragon 865 | Dimensity 6100+ | Snapdragon 662 |
+|---|---|---|---|
+| realdev (screens) | 236 / 270 -> 214 / 236 | 383 / 473 -> 382 / 446 | 1902 / 2097 -> 1813 / 1927 |
+| rico (app screens) | 214 / 242 -> 209 / 224 | 410 / 446 -> 370 / 424 | 1854 / 1973 -> 1749 / 1800 |
+| thumbnails | 145 / 164 -> 140 / 155 | 246 / 288 -> 250 / 285 | 1080 / 1310 -> 1043 / 1300 |
+| scene_latin (photos) | 177 / 309 -> 191 / 390 | 333 / 645 -> 381 / 851 | 1545 / 3086 -> 1906 / 4267 |
+| web_lang (text-heavy pages) | 615 / 717 -> 681 / 711 | 1349 / 1594 -> 1545 / 1622 | 7051 / 7916 -> 7893 / 8635 |
+
+Screens got faster, photos cost 26-46 % more on average (the larger detector reads them now) and gain 0.03 F1. An app that
+wants the old photo speed removes `--det-photo` from the profile. The tables below are from the 18-20 Dec builds.
+
+**Memory of the 22 Dec build** (whole process; peak / held after a page, MB). Two faults are fixed: the detectors kept a set of buffers for
+every image size, and every script reader ever used stayed loaded.
+
+| phone | set | fast | best |
+|---|---|---:|---:|
+| Snapdragon 865 | realdev (40 screens) | 265 / 220 | 412 / 290 |
+| Snapdragon 662 | realdev (40 screens) | 354 / 280 | 564 / 359 |
+| Snapdragon 662 | hard memes (20) | 296 / 263 | 414 / 328 |
+| Dimensity 6100+ | realdev (40) and photos | 321 / 205 | 502 / 266 |
+| Exynos 850 | realdev (60) | 292 / 264 | 463 / 307 |
+| Exynos 850 | photos (40) | 365 / 253 | 511 / 330 |
+| Exynos 850 | 28 languages in a row (56 pages) | - | 618 / 434 |
+
+`Engine::trim()` frees the kept buffers when the app goes idle. `max_readers` (default 8) sets how many script readers stay loaded.
+
+**Exynos 850, 22 Dec build against the 19 Dec drop**, `fast`, p50 / mean ms: realdev 373 / 495 -> 367 / 455, rico 444 / 603 -> 439 / 534,
+hard memes 684 / 1562 -> 644 / 1495, documents 937 / 1138 -> 904 / 985, photos 625 / 977 -> 669 / 975. Pages in other scripts take longer because they are now
+read with the right reader: web_lang 1898 / 1994 -> 2555 / 2766 (word F1 0.47 -> 0.86), Arabic-script pages 1698 / 1876 -> 2594 / 2931 (0.42 -> 0.67).
+
 ms per image (decode excluded), 240 screenshots of `realdev` unless noted, ncnn CPU fp16,
 peak memory of the whole process (all models loaded that the set needed), 18 Dec build with
 the 8 MiB buffer cap.
 
 | phone | threads | profile | p50 | mean | p95 | peak memory |
 |---|---|---|---:|---:|---:|---:|
-| Snapdragon 865, 12 GB | 4, big cores | fast | 111 | 149 | 331 | 283 MB |
-| SD865 | 4, big cores | best | 204 | 256 | 559 | 352 MB |
-| SD865 | 4, big cores | fast, hard memes | 207 | 366 | 1211 |
-| Snapdragon 845, 8 GB | 8, all cores | fast | 190 | 278 | 715 | 340-360 MB |
-| SD845 | 8, all cores | best | 347-379 | 414-459 | 930 | 430-450 MB |
-| Snapdragon 662, 4 GB | 8, all cores | fast | 776 | 1128 | 3091 | 415 MB |
-| SD662 | 8, all cores | best | 1390 | 1703 | 4015 | 527 MB |
+| Snapdragon 865 | 4, big cores | fast | 111 | 149 | 331 | 283 MB |
+| Snapdragon 865 | 4, big cores | best | 204 | 256 | 559 | 352 MB |
+| Snapdragon 865 | 4, big cores | fast, hard memes | 207 | 366 | 1211 | 382 MB |
+| Snapdragon 845 | 8, all cores | fast | 190 | 278 | 715 | 340-360 MB |
+| Snapdragon 845 | 8, all cores | best | 347-379 | 414-459 | 930 | 430-450 MB |
+| Snapdragon 662 | 8, all cores | fast | 776 | 1128 | 3091 | 415 MB |
+| Snapdragon 662 | 8, all cores | best | 1390 | 1703 | 4015 | 527 MB |
 
-Thread layout (fast profile, p50): SD865 177 ms with 8 threads on all cores vs 111 ms with
-4 on the big cores; SD845 190 vs 225 ms; SD662 783 vs 1041 ms. Hence the rule in section 4.
+Thread layout (fast profile, p50): Snapdragon 865 177 ms with 8 threads on all cores vs 111 ms with
+4 on the big cores; Snapdragon 845 190 vs 225 ms; Snapdragon 662 783 vs 1041 ms. Hence the rule in section 4.
 
-Memory before the buffer cap (17 Dec build, SD845, 8 threads): best profile 1.28 GB on
+Tensor G4 (8 GB; best profile, realdev, battery cooled to <= 36 C before each run,
+20 Dec): rule default (4 workers on X4 + 3x A720, 4 detector threads) p50 376-389 ms; reader
+workers pinned (`pin_workers`) 297-353 ms; pinned + 2 detector threads 279-288 ms (detector 55
+vs 81-96 ms); all 8 cores 536 ms. Same F1 (0.7376) in every layout. The Tensor G4 is no faster than
+the Snapdragon 845 with the rule default, and about 25 % faster with the probed layout. The Mali-G715 GPU
+(`vulkan_det`) gives wrong boxes; int8 models are slower (readers) or lose accuracy on photos
+(detector): see `docs/MODEL-CHANGES.md`, "Recent SoCs". With the performance hint (on by
+default since 20 Dec) the Tensor G4 reads realdev at p50 210-222 ms with the default layout, about
+45 % faster than the Snapdragon 845.
+
+Memory before the buffer cap (17 Dec build, Snapdragon 845, 8 threads): best profile 1.28 GB on
 screenshots, 1.49 GB on the multi-script set, 1.53 GB on hard memes. With the cap: 430-450 MB
 on screenshots at the same speed. Without any buffer reuse (`pool_cap_mb = 0`) it is 230 MB
 but 35% slower; with 4 threads instead of 8 on the SD845, 280-300 MB and 13-18% slower.
@@ -192,8 +290,10 @@ and CJK stays near the screenshot numbers.
 
 ## 7. Known limits
 
-- Japanese and Arabic scene photos are the weakest sets (about 0.49-0.52 and 0.66-0.68).
-- Curved and stylised Latin: 0.52 vs 0.60.
-- On a Snapdragon 845 phone (8 GB) the best profile's median on screenshots is about 350 ms; fast is about 190 ms.
-- The device rule is based on three phones; Dimensity, Exynos 2xxx and Tensor are not measured.
+- Japanese and Arabic scene photos (0.52 and 0.67) and curved or stylised Latin (0.58) are the weakest sets.
+- On a Snapdragon 845 phone the best profile's median on screenshots is about 350 ms; fast is about 190 ms.
+- Measured chips: Snapdragon 662, 845 and 865, Dimensity 6100+, Exynos 850, Tensor G4. Recent flagships (Snapdragon 8 Gen/Elite,
+  Dimensity 9xxx, Exynos 2xxx) are not measured: use `probe_cpu_layout` there.
+- Languages in Arabic script on real web pages (word F1): Urdu 0.72-0.89, Persian 0.74-0.82, Pashto 0.80-0.89, Uyghur 0.67; still weak are
+  Sindhi (0.41-0.43), South Azerbaijani (0.44-0.67) and Western Punjabi. Photos of Nastaliq signs are not measured.
 - Japanese text in vertical columns and single large characters are often missed.

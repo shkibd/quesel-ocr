@@ -1,5 +1,6 @@
 #include "jsonl.h"
 
+#include <cmath>
 #include <cstdio>
 
 #include "util.h"
@@ -9,6 +10,8 @@ namespace quesel_ocr {
 namespace {
 
 void append_number(std::string& s, double v, int decimals) {
+    // JSON has no NaN or infinity (a broken GPU driver can produce them): write 0.
+    if (!std::isfinite(v)) v = 0.0;
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%.*f", decimals, v);
     s += buf;

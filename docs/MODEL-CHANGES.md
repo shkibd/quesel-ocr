@@ -211,6 +211,15 @@ the stock models are unchanged unless a section below says otherwise.
 - Word boxes: from the CTC greedy path, frame positions mapped through the crop homography.
 - Line filters: `--min-conf`, `--min-conf-short` (base reader lines only), `--min-conf-routed`,
   `--filter-symbols`.
+- Weak kana guesses (`--kana-top1-evidence 1`, all profiles since 20 Dec): a line classified
+  kana below `--cls-top2-thresh` on a non-Japanese page with no confident kana line goes to its
+  top-2 script's reader instead of the kana reader (v6 small). Host dev subsets within
+  -0.0007, scene_kurdish within -0.0002; realdev p95 on the Snapdragon 865 581 -> 520-524 ms,
+  Snapdragon 662 3128 -> 2913-2923 ms (engine README).
+- Confident base lines are not new-script evidence (`--new-script-base-veto 0.95`, all
+  profiles since 20 Dec): see the engine README. Host: dev, jp_ext_a and the 17 script_pages
+  sets within -0.0002 on every profile, scene_kurdish unchanged. Realdev p95 on the
+  Snapdragon 865 511-529 -> 478 ms, Snapdragon 662 2909-2949 -> 2867-2895 ms.
 - Adaptive detector input (`--det-policy adaptive`): screenshots capped at long side 960,
   small photos upscaled to short side 960.
 - Curved-line polygon strip unwarping (`--det-curved 1 --det-curved-ratio T`,
@@ -390,3 +399,656 @@ between the variants of each test unless F1 is given. Mean / p50 ms per image.
   host (x86) (+0.008). The jp32b re-reads run as one extra pass after all line chains, which adds
   a barrier and a round of reads: +4 % (Japanese), +5 % (memes), +14 % mean / +50 % p95
   (Arabic) for +0.003 on Japanese only.
+## Recent SoCs: Tensor G4 (20 Dec, no model shipped)
+
+Tensor G4 phone: Tensor G4 (cpu0-3 Cortex-A520 capacity 191, cpu4-6 A720 741, cpu7 X4 1024; i8mm,
+bf16, SVE2, dotprod), Mali-G715, 8 GB, Android 17. Best profile, realdev 240, each run started
+with the battery at <= 36 C, A/B runs interleaved (unguarded runs drifted 331 -> 411 ms p50 as
+the phone warmed).
+
+- **Thread layout** (identical output, F1 0.7376 everywhere): rule default 376-389 ms p50;
+  `--pin-workers 1` 297-353 ms (reader 205-234 vs 272-285 ms); pinned + `--threads 2` 279-288
+  ms (detector 55-57 vs 81-96 ms); pinned + 3 threads 291-303; pinned + 1 thread 318-332; all
+  8 cores 536, 6 workers on all cores 516, 3 big-core workers 437. The same changes on other
+  phones (realdev, two interleaved rounds): pinning on the Snapdragon 845 p50 384/390 vs 382/384, p95
+  1028/1013 vs 856/852; on the Snapdragon 662 (fast) 790/777 vs 759/769; 3 detector threads on
+  the Snapdragon 845 399/409 vs 386/394 (2 threads 410/423), on the Snapdragon 662 816/824 vs 773/765.
+  Hence no new static rule but the first-launch probe `probe_cpu_layout` (engine README).
+- **GPU (Mali-G715, ncnn Vulkan):** `--vulkan-det 1` gives wrong detections (139 cascade
+  re-reads per image, 2.3 s per image); with `--vulkan-rec 1` too, 8 s per image. Matches
+  ncnn issue #7054 (Mali-G715 driver, fp16). GPU stays off.
+- **INT8 readers (rejected):** full `ncnn2table` (kl, the 950 int835 line crops) +
+  `ncnn2int8` of `v6_tiny_rec_fg` and `v5_packs_ip/ocr-latin`: on the Tensor G4 *slower* (reader
+  stage 457-475 vs 272-283 ms, p95 1.6 s), host F1 realdev 0.7373 -> 0.7361, scene_latin
+  0.7076 -> 0.7024 (-0.0052), documents 0.8364 -> 0.8452. ncnn's int8 path on variable-width
+  line crops does not pay off even with i8mm.
+- **INT8 detector (rejected):** `v6_tiny_det_fg` calibrated on 210 pages resized to the
+  detector input (realdev 60, web_practice 30, meme_synth 30, documents 25, scene_latin 25,
+  jp_ext_a 20, ar_ext_a 20; ImageNet mean/std, BGR, kl). Detector 85-87 vs 93-98 ms on the
+  Tensor G4 (-10 %), host F1 realdev +0.0004 but scene_latin -0.0161, scene_arabic -0.0123,
+  curved -0.0357, documents -0.0043. Not worth a mixed-precision search for 10 %.
+- **ncnn2int8 bug (ncnn 20261020):** the written .param drops `Reshape` params 12/13
+  (`12=0 13=0` become the default 233), which breaks the detector's squeeze-excitation blocks
+  (0 lines). Re-adding them restores the output (`sed -E 's/^(Reshape +[^ ]+ +1 1 [^ ]+ [^ ]+)
+  /\1 12=0 13=0 /'`). The readers have no such Reshape. Tool to compare float and int8
+  detector maps: `tools/det_int8_sens.cpp` (mean abs difference and IoU at 0.3 on pre-resized
+  pages; full int8 IoU 0.916).
+- **CPU clocks: Android performance hint (`opts.perf_hint`, on by default, 20 Dec).** After
+  a few seconds idle a read was 35-55 % slower on the Tensor G4 (realdev40 with `--gap-ms 3000`:
+  det_pre 9 -> 45 ms, detector 53 -> 100 ms, readers 202 -> 260 ms): the scheduler raises a
+  thread's clock only as its load history grows, and a command-line process gets no touch boost.
+  Warming the CPU first did not help (busy-spin or memory streaming for 50-200 ms on the
+  fastest cores: p50 383-432 vs 405-426 ms). An ADPF session (`APerformanceHint`, API 33+,
+  looked up with dlsym) over the engine's own threads, target 33 ms, the actual duration
+  reported after each run, fixed it (numbers below: session only, `--perf-hint 1`). Tensor G4 phone, default layout, two interleaved rounds, F1 0.7376
+  in every run: cold realdev40 p50 468/525 -> 279/274 ms (p95 758/780 -> 584/525); warm full
+  realdev p50 375/337 -> 210/222 ms (readers 278/252 -> 165/176 ms). With the hint the default
+  layout beats the probed one (pinned + 2 threads: warm 262/279 ms, cold 279/272 ms), so the
+  probe, which times with the hint on, keeps the default on the Tensor G4. The Tensor G4 power HAL
+  drops a session's boost when no report arrives for target x StaleTimeFactor (5 x 33 ms),
+  shorter than a read, so a heartbeat thread now reports the elapsed time every 50 ms during a
+  run (`perf_hint_tick_ms`), and the default mode 2 also sends `notifyWorkloadSpike` (API 36+)
+  at the start of each run. Cold realdev40 p50 (sweeps 13 and 15, two rounds each): off
+  498/501; session only 285/297 and 291/320; target 100 ms 278/282; + heartbeat 258/269;
+  + heartbeat + spike 248/252 and 261/266 (default). Warm back-to-back runs depend more on the
+  phone's temperature than on the mode (the second of two full-set runs is ~280 ms whichever
+  mode it uses, the first ~217 ms). Output identical in every mode (`rt25_compare`
+  differences=0, F1 0.7376). The Snapdragon 845 (Android 12L) and
+  the Snapdragon 662 (Android 16 GSI on the original vendor image) return no session
+  (`perf hint: createSession failed`, printed once): there the hint is a no-op and timings are
+  unchanged (Snapdragon 845 realdev40 p50 402 ms; SD662 fast 850-877 vs 852-896 ms). Which phones support
+  it: (Tensor phones, recent Samsung,
+  Qualcomm and Dimensity flagships; not old vendor images). Code: `engine/src/perf_hint.cpp`.
+
+## Snapdragon 662 / 865 checks (20 Dec, no model shipped)
+
+Snapdragon 662, Snapdragon 662: 4x A73 + 4x A53, CPU features `fp asimd ... crc32` only (no fp16
+arithmetic, no dot product), Adreno 610. Final 20 Dec build, fast profile, realdev40 p50 (two
+rounds, order swapped; detector / reader stage medians):
+
+| variant | p50 | detector | readers |
+|---|---:|---:|---:|
+| default (4 detector threads, all cores) | 857-883 | 366 | 452-498 |
+| `--fp16 0` | 887-889 | 366 | 492-495 |
+| `--vulkan-det 1` (Adreno 610) | 1231-1244 | 826-827 | 413-421 |
+| `--big-cores 1` (detector and readers on the A73s) | 1096-1119 | 468 | 660-675 |
+| `--big-cores 1 --pin-workers 1` (readers over all cores) | 957-977 | 463-467 | 471-477 |
+| `--threads 6` / `--threads 8` | 894-905 / 885-905 | 385-397 | 465-484 |
+| int8 detector (`--int8-force 1`, the Tensor G4 PTQ model) | 849-863 | 336 | 476-482 |
+| int8 readers (v6 tiny + v5 Latin) | 3507-3547 | 369-373 | 2960-2987 |
+
+- Without fp16 arithmetic ncnn already computes in fp32, so `--fp16 0` changes nothing; the
+  detector is 5x the Snapdragon 845's (366 vs 70 ms), the readers 1.6x.
+- ncnn's int8 path without dot product is 6x slower for the line readers; the int8 detector is
+  8 % faster but finds fewer lines (660 vs 682 on realdev40) and lost 0.016 on scene_latin on
+  the host: neither is used.
+- The slow tail (p95 3.1 s) is routing, not the detector: pages that leave the base fast path
+  read every line with a v5 reader (4x the v6 tiny reader per line). Causes and fixes:
+  `--kana-top1-evidence` (above), `--new-script-base-veto` (engine README) and, for weak
+  phones only, `--route-keep-conf 0.9 --route-keep-conf-other 0.97`: realdev p95 3009 ->
+  2193-2503 ms, mean 1139 -> 1022 ms (round 2), host fast dev MEAN 0.5162 -> 0.5111
+  (scene_latin -0.007, scene_japanese -0.006); `--route-keep-conf 0.9` alone: p95 2850-3031,
+  MEAN 0.5139. A per-SoC choice for the app, not a default.
+
+Snapdragon 865, Snapdragon 865 (Android 14): the performance hint gets a session but changes
+nothing (realdev40 warm 227/219 vs 231/225 ms, after 3 s idle 248/251 vs 244/256 ms: the
+detector only goes 38 -> 56 ms after idle). `probe_cpu_layout` kept the default twice (9-10 s;
+pin 191-195, all cores 268-335 ms on the probe page); realdev p50 211-215 ms.
+
+## Phone screenshots (scr21, 21 Dec; engine change, on in all three profiles)
+
+Problem (found in quesel): quesel reads the whole screen, e.g. 1080x2400. The adaptive policy
+caps the long side at 960, so a 20:9 screenshot reaches the detector 432 px wide. Stylised text
+inside a picture on the screen (memes, ads) is then too small and is missed. quesel's old
+pipeline detected at long side 1600 (720 px wide) and found more of it.
+
+Test set `data/meme_scr` (not in the repo): the 120 meme_hard images pasted at width 1080 into
+1080x2400 frames of colour (18,18,18), ground truth shifted. Host BOW_f1_image:
+
+| variant (best profile unless noted) | meme_scr | web_practice | other effects |
+|---|---:|---:|---|
+| current (long cap 960) | 0.7905 | 0.5919 | |
+| minimum width 540 | 0.8586 (s540 run) | -0.0044 | handwriting_english -0.0026 |
+| minimum width 720 | 0.8860 | -0.0083 | detector 186 -> 372 ms (host) |
+| band cut + scale-up of the cut page, all images | 0.8858 | | script_pages swing +-0.05 (tibetan -0.054, kannada -0.047), scene_arabic -0.009 |
+| second detector pass where the probability map has uncovered mass | +0.037 | -0.002 | realdev -0.003 |
+| portrait band cut (same scale) + width 600, aspect >= 1.6 | +0.078 | -0.0005 | handwriting_english -0.0039, scene_japanese -0.0025 |
+| same, aspect >= 1.9 | | | handwriting_english -0.0051 best / -0.0132 fast (two tall 945x2048 photos) |
+| **shipped: same + width only with a uniform band of 32+ rows** | **0.8685 (+0.0780)** | **+0.0007** | realdev +0.0009, all other sets 0.0000 |
+
+A colour-count test for "photo inside a screenshot" could not separate memes from web pages
+and was dropped. The uniform-band test works because screenshots have flat areas (letterbox,
+app background) and camera photos do not.
+
+Shipped options (engine README, "Phone screenshots"): `--det-collapse-bands 32` cuts uniform row
+runs to 16 rows before detection on portrait screenshot-like pages (the cut page keeps the uncut
+page's scale; boxes are mapped back), `--screen-min-short 600 --screen-min-aspect 1.9` sets the
+minimum detector width, `--screen-min-bands 1` applies it only when a band was found.
+
+Final gate (all 30 sets, against the b0c829d profiles; every set not listed is unchanged to
+four decimals, scene_kurdish included):
+
+| profile | realdev | web_practice | meme_scr |
+|---|---:|---:|---:|
+| fast | 0.7331 -> 0.7320 (-0.0011) | 0.5782 -> 0.5798 (+0.0016) | 0.7766 -> 0.8534 (+0.0768) |
+| best | 0.7371 -> 0.7380 (+0.0009) | 0.5919 -> 0.5926 (+0.0007) | 0.7905 -> 0.8685 (+0.0780) |
+| accurate | 0.7382 -> 0.7386 (+0.0004) | 0.5982 -> 0.5980 (-0.0002) | 0.7946 -> 0.8733 (+0.0787) |
+
+Phone times, p50 ms (two rounds, order b f f b; b = without, f = with the options):
+
+| phone, profile | realdev (240) | web_practice (44) | meme_scr (120) |
+|---|---|---|---|
+| Tensor G4, best | 258/273 -> 247/260 | 594/602 -> 618/644 | 322/383 -> 428/457 |
+| Tensor G4, fast | 145/154 -> 141/148 | 331/381 -> 419/430 | 191/215 -> 221/226 |
+| Snapdragon 845, best | 420/427 -> 398/405 | 835/888 -> 911/939 | 504/539 -> 655/662 |
+| Snapdragon 662, fast | 811/813 -> 747/754 | 2274/2282 -> 2520/2527 | 1168/1203 -> 1427/1495 |
+| Snapdragon 865, best | 206/208 -> 195 | 430/452 -> 470/472 | 252/278 -> 409/410 |
+| Dimensity 6100+, best | 370/372 -> 347/350 | 935/936 -> 969/973 | 573/574 -> 870 |
+| Dimensity 6100+, fast | 214 -> 202 | 574/578 -> 594/595 | 298/299 -> 315/317 |
+| Exynos 850, fast | 386-391 -> 360-364 | 955/977 -> 1119/1123 | 521/536 -> 569 |
+
+p95 on the later three: Snapdragon 865 realdev 470/459 -> 498/497 ms, web 1.37 -> 1.16-1.20 s;
+Dimensity 6100+ best realdev 1.01 -> 1.08 s, web 3.08 -> 2.71 s; Exynos 850 realdev 1.18 ->
+0.98 s (detector 194 -> 121 ms).
+
+- realdev gets faster on every phone: its portrait screenshots lose their blank bands before
+  detection (Snapdragon 662 detector 375 -> 235 ms, p95 3.0 -> 2.3 s).
+- web pages cost 3-25 % more at p50 (wider detector input); on the Snapdragon 662 the p95 drops
+  (9.2 -> 7.8 s) because the wider input finds whole lines instead of fragments.
+- meme screenshots cost 15-35 % more, almost all in the readers: more text is found and read
+  (recall 0.616 -> 0.688 fast, 0.644 -> 0.721 best; word end-to-end F1 0.54 -> 0.72 fast).
+  The detector time is unchanged (the cut removes the frame, the width adds it back).
+
+## Pictures inside screenshots (blk21, 21 Dec; engine change, on in all three profiles)
+
+Problem: after the "Phone screenshots" change, two screen layouts still lost most of their text.
+
+- A picture shown small inside a portrait screenshot (a chat thumbnail, a quoted post). The page
+  is detected 600 px wide, so a 560 px picture in a 1080 px screenshot reaches the detector at
+  about half its size, and its text is too small to find.
+- Landscape screen captures (2400x1080, a phone held sideways, tablets). The portrait-only rules
+  did not apply, so the page was capped at long side 960 (text at 0.4x).
+
+Test sets (the screen suite, `tools/make_screen_suite.py`, 190 images per layout built from 11
+dev sources, ground truth moved and scaled with the picture; `data/scr/*`, not in the repo):
+`native` (the picture alone), `p_fhd_dark` / `p_fhd_feed` / `p_fhd_blur` / `p_hd_dark` /
+`p_qhd_dark` / `p_fhd_dark_jpg` (portrait screens of 720-1440 px), `p_fhd_thumb` (chat
+thumbnail, picture fitted into 560x560), `l_fhd_dark` (landscape 2400x1080), `t_tab_dark`
+(tablet), and two harder layouts added as standing gates: `p_fhd_reshare` (half-size JPEG q45
+picture in a q80 screenshot, a re-shared screenshot) and `p_fhd_small` (picture fitted into
+420x420 inside an outlined card on a white page).
+
+Two options, both only for screenshot-like pages (aspect >= 1.6):
+
+- `--screen-landscape 1`: landscape pages also get the 600 px minimum short side, but only when
+  their height is at least 600 (a screen capture). Smaller wide images, such as the 440x1024
+  script page crops, keep the plain policy: applying it to them swung those sets by +-0.07.
+- `--screen-blocks KPX` (with `--screen-block-max-ratio F`, `--screen-block-gain G`): an XY cut of
+  the page on uniform runs of 16+ pixels (depth 6, full resolution) finds rectangular blocks. A
+  block is a picture when its most common colour differs from the pixel just outside it, or when
+  45 % or more of it is ink. Blocks of at least 96x96 and at most 90 % of the page are detected
+  again at their own scale, min(F, the policy ratio of the block alone), limited to KPX thousand
+  pixels, when that scale is at least G (1.4) times the page's. At most two blocks; their
+  detections replace the page detections centred inside them.
+
+Host BOW_f1_image, best profile (base = the "Phone screenshots" profiles):
+
+| variant | p_fhd_thumb | l_fhd_dark | meme_scr | realdev | p_fhd_feed | web_practice |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 0.2776 | 0.4994 | 0.8685 | 0.7380 | 0.7510 | 0.5926 |
+| landscape only | | 0.6033 | | | | |
+| blocks 1000 kpx, max ratio 2.0 | 0.5592 | 0.7101 | 0.8804 | 0.7319 | 0.7538 | 0.5927 |
+| same, gain 2.0 | 0.5454 | 0.6253 | 0.8760 | 0.7371 | | 0.5926 |
+| same, max ratio 1.4 | 0.5511 | 0.7102 | 0.8800 | 0.7319 | | |
+| **shipped: max ratio 1.0** | **0.5264** | **0.6999** | **0.8797** | **0.7316** | **0.7546** | **0.5943** |
+
+Max ratio 1.0 (never upscale a block) gives up 0.03 on thumbnails against 2.0 but halves the
+block detector cost: on the Exynos 850 a 2.0 block costs about 410 ms (1 Mpx), a 1.0 block
+about 115 ms. The fast profile uses a 600 kpx budget (thumbnails 0.4880, same gain as 1000;
+memes +0.0065 instead of +0.0080).
+
+A first version cut the page at half resolution (cut 34 -> 15 ms on the Exynos) and lost
+landscape (0.700 -> 0.643): a picture edge on an odd pixel moved the block edge onto the
+picture, so the "colour outside" sample fell inside it and the block was not taken. The cut is
+at full resolution, with a one-pass column check and a 16-pixel vector row check (34 -> 20 ms,
+output identical).
+
+Final gate (all 30 sets plus the 12 screen layouts; every set not listed is unchanged to
++-0.0015, scene_kurdish and all 17 script-page sets included):
+
+| set | fast | best | accurate |
+|---|---|---|---|
+| p_fhd_thumb | 0.2530 -> 0.4880 | 0.2776 -> 0.5264 | 0.2815 -> 0.5348 |
+| l_fhd_dark | 0.4767 -> 0.6641 | 0.4994 -> 0.6999 | 0.5040 -> 0.7072 |
+| t_tab_dark | 0.7173 -> 0.7269 | 0.7382 -> 0.7510 | 0.7428 -> 0.7551 |
+| p_qhd_dark | 0.7188 -> 0.7295 | 0.7456 -> 0.7554 | 0.7530 -> 0.7607 |
+| meme_scr | 0.8534 -> 0.8599 | 0.8685 -> 0.8797 | 0.8733 -> 0.8842 |
+| p_fhd_reshare | 0.5706 -> 0.5732 | 0.6071 -> 0.6178 | 0.6108 -> 0.6205 |
+| p_fhd_dark / p_fhd_dark_jpg | 0 / 0 | +0.0055 / +0.0049 | +0.0041 / +0.0041 |
+| p_fhd_feed | 0.7280 -> 0.7245 (-0.0035) | +0.0036 | +0.0030 |
+| web_practice | 0 | +0.0017 | +0.0017 |
+| realdev | 0.7320 -> 0.7258 (-0.0062) | 0.7380 -> 0.7316 (-0.0064) | 0.7386 -> 0.7324 (-0.0062) |
+| p_fhd_small | 0.1172 (unchanged) | 0.1323 (unchanged) | 0.1342 (unchanged) |
+
+- These profiles did not meet the project gate (no set may lose more than 0.002): realdev lost
+  0.006 in all three and p_fhd_feed lost 0.0035 in fast. Audit of 21 Dec (evening):
+  - realdev: one image carries most of the loss. rico_34969 embeds a grade table whose text the
+    Rico ground truth does not label; the block pass reads it (18 -> 112 lines, 0.882 -> 0.388).
+    Without that image best loses 0.0010 and fast 0.0005. The other changed images are mixed
+    (best: 5 better, 19 worse, almost all by less than 0.06): newly read background text, but
+    also junk ('fffffå') and lost spaces ("attendvigil").
+  - p_fhd_feed fast is a real defect, not noise. The block pass replaced good page boxes when the
+    text was already large enough: one handwriting page lost 45 matched words, and Japanese lines
+    were lost. Over the portrait and tablet layouts, blocks whose text the page pass saw at a
+    median height above 24 detector pixels got worse in fast (outside thumbnails, 24-32 px:
+    8 images better, 28 worse), blocks with smaller or no text got better.
+- The character error rate over matched lines rises by about 0.01 on most portrait layouts.
+- p_fhd_small is not helped: a white meme in an outlined card on a white page is neither split
+  out by the cut (the outline joins it to the page) nor a picture by colour. Open problem.
+
+Phone times, p50 ms, base -> with the options (two rounds):
+
+| phone, profile | thumbnails (40) | landscape (40) | meme_scr (120) | realdev (240) | web_practice (44) |
+|---|---|---|---|---|---|
+| Snapdragon 865, best | 90 -> 136 | 104 -> 218 | 405 -> 459 | 192 -> 208 | 462 -> 497 |
+| Snapdragon 845, best | 215 -> 270 | 240 -> 412 | 636 -> 765 | 380 -> 413 | 891 -> 946 |
+| Dimensity 6100+, best | 141 -> 235 | 195 -> 398 | 875 -> 988 | 348 -> 375 | 973 -> 990 |
+| Dimensity 6100+, fast (600) | 108 -> 196 | 147 -> 331 | 319 -> 334 | 203 -> 214 | 624 -> 632 |
+| Snapdragon 662, fast (600) | 419 -> 740 | 594 -> 1280 | 1464 -> 1573 | 723 -> 799 | 2522 -> 2599 |
+| Exynos 850, fast (600) | 243 -> 423 | 300 -> 761 | 561 -> 682 | 364 -> 393 | 1107 -> 1179 |
+
+(The best rows were measured with the half-resolution cut; the cut is about 15 ms of them.)
+Thumbnails and landscape pages cost 1.3-2.6x: that is the price of reading them at all (the
+F1 of thumbnails doubles). meme_scr costs 5-22 %, realdev 5-11 % and web_practice 1-8 % at p50.
+Camera photos (aspect below 1.6) do not enter this code; their time was not measured apart.
+
+New benchmark tools: `tools/make_screen_suite.py` (layouts, `--only`), `tools/ref_recall.py`
+(recall against a reference transcript, for user screenshots without ground truth),
+`tools/per_image_diff.py` (per-image score differences of two runs).
+
+## Full re-check (21-22 Dec; on in all three profiles unless noted)
+
+A check of everything from the start: the scorer, the test sets, where words are lost, every
+default. What was wrong, and what changed. The table of the final gate is at the end.
+
+### Crash on phones: OpenCV resize reads past the image
+
+`cv::resize` (bilinear, 8-bit colour) of opencv-mobile 4.14 on Android reads one row past the end of
+the source when the scale is close to 1.0 (KleidiCV 26.03; OpenCV issue 29794, no fixed 4.x
+release). If the memory after the image is not mapped, the app dies with a segmentation fault. It happened on
+the Exynos 850 at web_lang image 52, with this version and with every earlier one, so the public
+release and the copy in quesel have it too. `resize_u8` in `engine/src/cv_compat.h` gives the source two spare rows.
+Checked on the Exynos 850: the plain call crashes in `test_resize_guard`, the guarded one passes 1,296 sizes, and web_lang completes
+(63 of 63).
+
+### Cyrillic reader
+
+`models/v5_packs_ip/ocr-cyrillic` is PaddleOCR's East Slavic model: it cannot write the Serbian,
+Macedonian, Kazakh, Kyrgyz, Tatar or Mongolian letters. `models/cyrillic_all_rec` is the
+official `cyrillic_PP-OCRv5_mobile_rec` (Apache-2.0, official ONNX export, converted with
+`tools/make_pack.py --onnx`, 7.6 MB, 852 classes, same speed). web_lang pages, F1: Serbian 0.625 -> 0.795 and
+0.642 -> 0.879, Kazakh 0.418 -> 0.833, Tatar 0.543 -> 0.864, Mongolian 0.729 -> 0.936, Kyrgyz
+0.805 -> 0.930, Macedonian 0.581 -> 0.787, Belarusian 0.617 -> 0.793, Ukrainian 0.716 -> 0.837; Russian and Bulgarian
+unchanged. (These include the page prior below.)
+
+### Script of a line and of a page
+
+- `--cls-window 8`: the script classifiers shrank a whole line into 192 px, so a long line became a grey bar.
+  They now see the middle 8 line heights at full height. web_clean 0.8427 -> 0.8573,
+  Arabic photos +0.005, Ukrainian handwriting +0.014. The set averages hid one loss: the middle of a long
+  Japanese line is often all kanji, so some Japanese pages were no longer recognised and went to
+  the reader without kana (fast profile; the image-by-image check on a phone showed it). Wide lines called Han or
+  kana are now classified a second time as a whole, and either view counts as evidence for a
+  Japanese page. jp_ext_a, fast: 0.4446 -> 0.4520, 6 pages gain 4-21 words each.
+- `--page-prior-strong 3`: the base reader has no Cyrillic, Armenian, ... letters but reads look-alikes
+  with high confidence, so whole pages stayed with it. When 3 or more confident long lines of
+  a page are in one script, that script's reader is used for the unsure lines even where the base reader looks
+  sure. web_lang 0.7247 -> 0.7614.
+- The script is confirmed first (22 Dec): the classifiers call outlined Latin letters Thai, whole meme pages at a time, and
+  the rule above then gave the `fast` profile garbled text (`best` read it again with the larger reader). The script's own
+  reader now reads up to 3 of the most confident lines, and most of them must come out in that script. Five tablet screens
+  of memes, `fast`: 0.867 -> 0.963, and up to 3 times faster.
+
+### Page language rule (`--lang-route`, `--lang-rec`; `models/lang_route_v3`, `models/tess_vie`)
+
+The base reader has no Vietnamese tone letters and often drops the Azerbaijani, Romanian and
+Turkish ones. A page with at least 3 typical words of such a language (and 8 % of its
+words) is read again by a reader that has them; the readings are aligned word by word and the base word boxes stay. Vietnamese:
+Tesseract `vie` (tessdata_fast, Apache-2.0, 0.5 MB); Azerbaijani: `v6_small_rec_fg`; Romanian and Turkish:
+`v5_packs_ip/ocr-latin`. F1: Vietnamese 0.52 -> 0.92-0.96, Azerbaijani 0.695 -> 0.886, Romanian 0.779 -> 0.899,
+Turkish 0.800 -> 0.919. The word table (27 kB) comes from Tatoeba (CC BY 2.0 FR) and Wikipedia word counts
+(`tools/lang_route_build.py`); on held-out text no page of another language is taken for one of these (0 of
+about 23,000 pages; close Turkic relatives of Turkish and Azerbaijani are not counted).
+
+The table also holds Persian, Urdu and Uyghur words: a page in one of them no longer goes to the
+Kurdish reader. Persian web pages 0.243 -> 0.699, Kurdish practice pages unchanged (0.923). Of two
+languages in Arabic script, a word counts for one only when it is 8 times more frequent there than in the other
+(2 times for other scripts); with 2 times, one Kurdish page of 40 was taken for Persian.
+
+### Letters, digits, brackets and spaces of Arabic-script text (22 Dec, no model change)
+
+Found with `web_lang3` (127 screens, the same article in 63 languages):
+
+- **Brackets.** The reader sees the picture from left to right, so its "(" is the ")" of right-to-left text. The
+  engine reversed the order but kept the picture's bracket: every bracket in Arabic, Persian and Kurdish text
+  was the wrong one. They are now mirrored (Unicode bidi rule L4), also `[ ] { } < > « »`; the brackets of a Latin run stay.
+- **Letter codes.** The Arabic reader mixes the codes of letters that look the same. On Persian pages
+  `U+064A`/`U+0649` become `U+06CC` and `U+0643` becomes `U+06A9`; on Uyghur pages the two yehs are chosen by the
+  Uyghur syllable rule (`engine/src/ar_spelling.h`). Kurdish pages keep what was read. fa_practice 0.7397 -> 0.781,
+  Uyghur web pages about 0.24 -> 0.93.
+- **Digits.** Eastern Arabic digits were rewritten as 0-9. They now stay as printed (`--ascii-digits 1` gives
+  the old form; `rec_ascii_digits` in `cfg.txt` is no longer read). ckb_practice 0.923 -> 0.969. The ground truth of
+  scene_arabic and ar_ext_a writes the digits in the photo as 0-9, so their plain score drops by 0.007-0.009;
+  with digits folded on both sides it does not (0.6700 -> 0.6767 and 0.7745 -> 0.7756).
+- **Kurdish page rule.** The word tables compare Sorani with Arabic only, so Pashto, Azerbaijani and
+  some Persian pages went to the Kurdish reader. More than 30 words without a single Sorani letter are no longer taken for Kurdish,
+  nor is a page with at least 3 letters that only Uyghur, Urdu, Pashto or Sindhi use. The word table (now
+  `models/lang_route_v3`) also knows South Azerbaijani, Pashto, Sindhi and Western Punjabi (Wikipedia intros): on held-out text
+  three sentences are enough to name the language in 98-99 % of the cases (Punjabi 91 %, Kurdish 64 %), and never the wrong one.
+- **Spaces.** "a ،b" becomes "a، b"; "a,b" between letters and "가.나" before a Hangul syllable get their space.
+
+- **Kurdish heh.** The Kurdish reader writes heh as `U+06BE`, as the Kurdish Wikipedia does. News sites and the photo
+  sets write `U+0647` (209 of 209), which looks the same: on Kurdish pages it is `U+0647` now. A bar next to a number ("| 6")
+  that was read as an Eastern one ("6١") is dropped there.
+
+### Numbers of Arabic-script lines (`--rec-arabic-numbers ckb28_rec`, 22 Dec, no model change)
+
+PaddleOCR's Arabic reader is weak on numbers: "۲۰۲۶" came out as "۲۰۲", "21" as "٢١", and a bold "1040" in a line of
+text was skipped. The Kurdish reader, trained on all three digit series, reads them right, but it is worse on Arabic and
+Persian letters. A line that the Arabic reader read and that has a digit, a lone ain (what it writes for an 8) or a stretch of
+about one line height without a character is now read a second time with the Kurdish reader, and only the numbers and
+the spaces around them are taken from it (`engine/src/number_merge.h`; the two readings are aligned by their position
+in the crop). Of the same number only the digit codes change, so "45.90" keeps its point. Pages without such lines cost nothing.
+
+On a page of at least 10 letters with under a fifth of them Arabic (handwriting or a form of which a line went to the Arabic
+reader by mistake) the rule is off, and Eastern digits are written as 0-9.
+
+### Second Arabic-script reader (`--rec-arabic-ext arx113_rec`, `models/arx113_rec`, new model, 7.6 MB)
+
+PaddleOCR's Arabic reader hardly reads Nastaliq type (most Urdu sites) and is weak on the extra letters of Persian,
+Pashto, Sindhi and Uyghur. `arabic_PP-OCRv5_mobile_rec` (Apache-2.0) was fine-tuned on one Colab L4 for one epoch
+(10,817 steps, learning rate 3e-4). No layer was changed; the character list is the stock one.
+
+- **Data.** Synthetic lines only: text from the Urdu, Uyghur, Persian, Pashto, Sindhi and Arabic Wikipedia
+  (dump of 2023-11-01, CC BY-SA 4.0), drawn with 26 OFL-1.1 fonts (Nastaliq, Naskh and sans); half look like screens, half like photos.
+- **Input.** Lines are stretched 1.6 times in width (`rec_w_scale` in `cfg.txt`). Nastaliq stacks letters, so a normal line has
+  more letters than the reader has output steps.
+- **Validation** (synthetic, character error rate): Uyghur 5.3 %, Persian 8.6 %, Arabic 9.0 %, Sindhi 9.3 %, Urdu Naskh 9.5 %, Urdu Nastaliq
+  11.7 %, Pashto 12.6 %.
+- **Export.** The exporter turns Paddle 3.3's `linear_v2` into
+  matmul + add, which paddle2onnx 2.1.0 needs.
+
+As the only Arabic reader it is much worse on photos (ar_ext_a 0.45 against 0.77), so a page rule decides:
+
+1. A page whose words (`lang_route_v3`) or letters say Persian, Urdu, Punjabi, Pashto, Sindhi or Uyghur is read again with it.
+2. Another Arabic-script page where the Arabic reader's median line confidence is below 0.90 (it writes nonsense for Nastaliq) has its three
+   longest lines tried. The page is read again if their confidence rises by 0.20 on average. With 0.05 some Arabic photos were taken.
+   The new confidence must also reach 0.70: real text gives 0.85-0.98, Latin handwriting that went to the Arabic reader by mistake 0.3-0.6.
+3. A page that the Kurdish rule took but that has no Sorani letters after the Kurdish reading gets the same trial. The three lines must then hold
+   letters or words of one of these languages.
+4. A line keeps its first reading where the new one is less sure by 0.10 or more.
+
+Word F1, `best`, host:
+
+| set | without | with |
+|---|---:|---:|
+| Urdu practice (`ur_practice`, 30) | 0.4151 | 0.9502 |
+| Persian practice (`fa_practice`) | 0.7761 | 0.9417 |
+| `web_ara/dev` and other development pages in 9 Arabic-script languages | 0.5387 | 0.6768 |
+| `web_lang3`, Arabic-script pages | 0.5022 | 0.7213 |
+| `web_lang2` (28 languages) | 0.7921 | 0.8341 |
+| Arabic photos (scene_arabic / ar_ext_a) | 0.6744 / 0.7672 | 0.6744 / 0.7655 |
+| Kurdish (ckb_practice / ckb_ext_a) | 0.9145 / 0.5197 | 0.9145 / 0.5198 |
+
+Pages of these languages are read twice: on a Tensor G4 the Urdu practice pages take 188 -> 264 ms on average, the web pages 577 -> 697 ms. Other pages
+cost nothing. Still weak: Sindhi (0.41-0.43), South Azerbaijani (0.44-0.67) and Western Punjabi (0.17, one page).
+
+### No upside-down or grey re-reads for Tesseract lines (22 Dec)
+
+`accurate` reads lines a second time turned by 180 degrees, and light-on-dark lines in grey, and keeps the surer reading. Tesseract is often as sure of nonsense
+as of text, so in the Tesseract scripts `accurate` was worse than `best` (Tibetan 0.62 against 0.85). Lines read by Tesseract are no longer read again in either way: Tibetan 0.623 -> 0.851, Kannada 0.844 -> 0.861.
+
+### Marks for gaps in lines of Indian scripts
+
+On outlined or noisy text the Tesseract models write ". / , |" for the gap between two words. A line with two or more
+marks glued to letters on both sides (one if the line is unsure) gets spaces instead; dotted abbreviations stay.
+
+### Tesseract readers of nine scripts (`models/tess_int`, 47 MB)
+
+The Tesseract readers came from tessdata_fast, which holds smaller networks. The tessdata_best networks, converted to integers
+with `combine_tessdata -c`, have about the same size and speed, and some of them read better. Word F1 on
+`script_pages` (40 pages each) and on real web pages (`web_lang2`, `web_lang3`):
+
+| script | model now | script_pages | web pages |
+|---|---|---|---|
+| Ethiopic | `amh` | 0.597 -> 0.723 | 0.756 -> 0.827 |
+| Gujarati | `script/Gujarati` | 0.899 -> 0.933 | 0.761 -> 0.800 |
+| Gurmukhi | `script/Gurmukhi` | 0.852 -> 0.883 | - |
+| Kannada | `script/Kannada` | 0.846 -> 0.862 | 0.639 -> 0.662 |
+| Lao | `lao` | 0.227 -> 0.303 | 0.583 -> 0.631 |
+| Malayalam | `script/Malayalam` | 0.798 -> 0.866 | 0.574 -> 0.679 |
+| Sinhala | `sin` | 0.894 -> 0.964 | 0.733 -> 0.763, 0.867 -> 0.811 |
+| Telugu | `script/Telugu` | 0.885 -> 0.909 | 0.690 -> 0.714 |
+| Khmer | `khm` (tessdata_fast) | 0.535 -> 0.572 | 0.422 -> 0.398 (character pairs 0.770 -> 0.783) |
+
+Armenian, Bengali, Burmese, Georgian, Hebrew, Oriya, Tamil, Tibetan, Devanagari and Vietnamese were tested the same way and were no better,
+so they keep their models. All Apache-2.0.
+
+### Devanagari web pages and screens (`--flat-rec`, `models/tess_devanagari`)
+
+PaddleOCR's Devanagari reader drops conjuncts in small print. On page-like images (at least half of the image
+one flat tone, `--flat-rec-share 0.5`) Devanagari lines now go to Tesseract's script model (tessdata_fast
+`script/Devanagari`, Apache-2.0, 18 MB); photos keep the PaddleOCR reader. F1: Marathi 0.836 -> 0.865, Nepali
+0.807 -> 0.873, Hindi 0.815 -> 0.835, and faster. The Tesseract script models for Thai, Greek, Hangul, Arabic and Cyrillic
+were not better than the readers in use.
+
+### Photo detector (best and accurate)
+
+Photos used the tiny detector in `best`. `v6_small_det_fg` finds much more, but at full size it
+costs 60-90 % more time on a photo. Now it runs at 0.767 of the size (736 px instead of 960), and again at full size only when at
+least a quarter of the boxes are under 14 px high (`--photo-first-scale`, `--photo-small-px`). Pages of
+which 70 % is one flat tone (scans, web pages) keep the tiny detector (`--photo-max-flat`), which reads dense
+print better. `accurate` had the small detector at full size on every photo and now uses the same rule.
+
+Pictures inside screenshots use it too (`--screen-block-photo 1`), unless it finds fewer lines
+than the page pass did: it joins tightly set lines of capitals.
+
+Tried and dropped: second pass with the tiny detector (scene_latin 0.7105 against 0.7368); a limit
+of 11 px; keeping page lines of 24 px or more when a picture block is read again (thumbnails 0.565 -> 0.453).
+
+### Detector memory (22 Dec, engine)
+
+ncnn keeps every buffer a net ever used in a pool of its own when the extractor is given none, and each image size leaves another set. The
+detectors used it: after a few photos the photo detector alone held about 300 MB. The engine now gives them its own pool
+(`DetectorPool`, `engine/src/bounded_pool.h`), which reuses buffers during a run and keeps at most 64 MB afterwards; `Engine::trim()`
+frees those too. Dimensity 6100+, 35 screens and photos mixed, same text:
+
+| profile | peak, before -> after | held after a page, before -> after | detector, mean ms |
+|---|---:|---:|---:|
+| best | 768 -> 490 MB | 721 -> 245 MB | 88.9 -> 92.3 |
+| fast | 402 -> 306 MB | 367 -> 187 MB | 79.0 -> 81.3 |
+
+The kept size was chosen from 0 / 16 / 32 / 64 / 128 MB: peak 412 / 431 / 458 / 490 / 533 MB, detector 107 / 102 / 96 / 92 / 90 ms.
+
+Readers have a limit as well. Each script's reader loads on first use and stayed loaded for good (Tesseract ones once per worker), so a
+session with many languages reached about 1 GB. `--max-readers 8` (default) unloads the least recently used ones after an image; they load
+again when needed. Exynos 850, 28 languages one after another (`web_lang2`), `best`: peak 1097 -> 618 MB, held 916 -> 434 MB, mean
+2070 -> 2006 ms, same text.
+
+A leak is fixed too: the result iterator of every Tesseract line was never freed (432 bytes a line).
+
+### Ground truth and test sets
+
+- The web half of `realdev` (and so of `bench300`) and `web_practice` have wrong ground truth: text hidden
+  behind other elements and text outside the screenshot is listed. Use `data/rico` (app screenshots, 120) and `data/web_clean`.
+- New: `web_lang` (63 screens, 12 Cyrillic and Vietnamese sites), `web_lang2` (56 screens, 28 languages),
+  `web_lang3` (127 screens, the article on Paris in 63 languages), `web_ara` (news sites and encyclopedia pages in Arabic,
+  Persian, Pashto, Sindhi, Urdu, Punjabi, Uyghur, Azerbaijani and Kurdish: 20 screens for development, 37 held out),
+  `scr/p_fhd_post` (a picture in a feed post). Made with `tools/web_capture.py` and `tools/make_screen_suite.py`.
+- `tools/web_capture.py` had two faults, now fixed: in right-to-left lines it joined the pieces of a line (links) from the
+  wrong side, and text behind a cookie banner or dialog counted as visible.
+- Boxes at a cut band were mapped back to the far side of the band (`engine/src/collapse_map.h`), which moved the
+  first line under a blank area; rico +0.005.
+- A plain frame around a page is now peeled before the picture cut: p_fhd_small 0.1323 -> 0.2742.
+
+### Phone times, best profile, p50 / mean ms, before -> after (two rounds, order ABBA)
+
+| set | Snapdragon 865 | Dimensity 6100+ | Snapdragon 662 |
+|---|---|---|---|
+| realdev40 | 236 / 270 -> 214 / 236 | 383 / 473 -> 382 / 446 | 1902 / 2097 -> 1813 / 1927 |
+| rico40 | 214 / 242 -> 209 / 224 | 410 / 446 -> 370 / 424 | 1854 / 1973 -> 1749 / 1800 |
+| thumbnails (40) | 145 / 164 -> 140 / 155 | 246 / 288 -> 250 / 285 | 1080 / 1310 -> 1043 / 1300 |
+| scene_latin (40 photos) | 177 / 309 -> 191 / 390 | 333 / 645 -> 381 / 851 | 1545 / 3086 -> 1906 / 4267 |
+| web_lang (63) | 615 / 717 -> 681 / 711 | 1349 / 1594 -> 1545 / 1622 | 7051 / 7916 -> 7893 / 8635 |
+
+App screenshots get faster because fewer lines are sent through several readers. (The thumbnail row is without
+`--screen-block-photo`.)
+
+### Final gate
+
+Host, `BOW_f1_image` (word F1 per image), engine of 20 Dec -> this version, 52 sets (one value: not run with the old engine).
+`web_ara_test` (37 screens) was held out: no setting was chosen on it.
+
+| set | fast | best | accurate |
+|---|---:|---:|---:|
+| ar_ext_a | 0.7505 | 0.7378 -> 0.7655 | 0.7642 |
+| ckb_ext_a | 0.5080 | 0.4690 -> 0.5198 | 0.5142 |
+| ckb_practice | 0.9123 | 0.9232 -> 0.9145 | 0.9145 |
+| curved_totaltext | 0.4655 -> 0.4708 | 0.5247 -> 0.5828 | 0.5835 -> 0.5956 |
+| documents_forms_receipts | 0.7912 -> 0.7901 | 0.8364 -> 0.8386 | 0.8325 -> 0.8435 |
+| handwriting_english | 0.5700 -> 0.5695 | 0.6594 -> 0.6620 | 0.6489 -> 0.6653 |
+| handwriting_ukrainian | 0.0605 -> 0.0633 | 0.0611 -> 0.0677 | 0.0523 -> 0.0677 |
+| jp_ext_a | 0.4505 -> 0.4518 | 0.4632 -> 0.4882 | 0.4868 -> 0.4910 |
+| meme_scr | 0.8599 -> 0.8644 | 0.8797 -> 0.8810 | 0.8842 -> 0.8857 |
+| realdev | 0.7258 -> 0.7287 | 0.7316 -> 0.7341 | 0.7324 -> 0.7346 |
+| rico | 0.8638 | 0.8644 -> 0.8680 | 0.8678 |
+| scene_arabic | 0.6612 -> 0.6624 | 0.6689 -> 0.6744 | 0.6763 -> 0.6717 |
+| scene_japanese | 0.4702 -> 0.4797 | 0.4877 -> 0.5202 | 0.5228 -> 0.5253 |
+| scene_kurdish | 0.3816 -> 0.3922 | 0.4307 -> 0.4558 | 0.4622 -> 0.4621 |
+| scene_latin | 0.6874 -> 0.6862 | 0.7076 -> 0.7388 | 0.7273 -> 0.7397 |
+| scr_l_fhd_dark | 0.6641 -> 0.6654 | 0.6999 -> 0.7023 | 0.7072 -> 0.7087 |
+| scr_native | 0.7390 -> 0.7403 | 0.7579 -> 0.7699 | 0.7679 -> 0.7755 |
+| scr_p_fhd_blur | 0.7222 -> 0.7252 | 0.7432 -> 0.7465 | 0.7497 -> 0.7525 |
+| scr_p_fhd_dark | 0.7236 -> 0.7246 | 0.7506 -> 0.7488 | 0.7553 -> 0.7535 |
+| scr_p_fhd_dark_jpg | 0.7225 -> 0.7237 | 0.7469 -> 0.7458 | 0.7523 -> 0.7509 |
+| scr_p_fhd_feed | 0.7245 -> 0.7259 | 0.7546 -> 0.7524 | 0.7590 -> 0.7573 |
+| scr_p_fhd_post | 0.4391 | 0.4698 -> 0.4742 | 0.4749 |
+| scr_p_fhd_reshare | 0.5732 -> 0.5762 | 0.6178 -> 0.6200 | 0.6205 -> 0.6224 |
+| scr_p_fhd_small | 0.1172 -> 0.2383 | 0.1323 -> 0.3043 | 0.1342 -> 0.3092 |
+| scr_p_fhd_thumb | 0.4880 -> 0.4871 | 0.5264 -> 0.5370 | 0.5348 -> 0.5393 |
+| scr_p_hd_dark | 0.6932 -> 0.6930 | 0.7173 -> 0.7182 | 0.7252 -> 0.7255 |
+| scr_p_qhd_dark | 0.7295 -> 0.7294 | 0.7554 -> 0.7561 | 0.7607 -> 0.7626 |
+| scr_t_tab_dark | 0.7269 -> 0.7280 | 0.7510 -> 0.7541 | 0.7551 -> 0.7584 |
+| script_pages_armenian | 0.6857 -> 0.8594 | 0.7271 -> 0.8578 | 0.7274 -> 0.8563 |
+| script_pages_bengali | 0.8658 -> 0.9385 | 0.8673 -> 0.9385 | 0.8593 -> 0.9385 |
+| script_pages_ethiopic | 0.5119 -> 0.7230 | 0.5121 -> 0.7230 | 0.5060 -> 0.7217 |
+| script_pages_georgian | 0.8663 -> 0.9526 | 0.8765 -> 0.9550 | 0.8824 -> 0.9550 |
+| script_pages_gujarati | 0.8770 -> 0.9326 | 0.8775 -> 0.9326 | 0.8832 -> 0.9317 |
+| script_pages_gurmukhi | 0.7278 -> 0.8839 | 0.7273 -> 0.8839 | 0.7249 -> 0.8830 |
+| script_pages_hebrew | 0.6704 -> 0.6941 | 0.6704 -> 0.6941 | 0.6584 -> 0.6941 |
+| script_pages_kannada | 0.7605 -> 0.8638 | 0.7589 -> 0.8623 | 0.7552 -> 0.8609 |
+| script_pages_khmer | 0.5165 -> 0.5717 | 0.5159 -> 0.5717 | 0.4821 -> 0.5717 |
+| script_pages_lao | 0.2171 -> 0.3032 | 0.2192 -> 0.3032 | 0.2182 -> 0.3032 |
+| script_pages_malayalam | 0.7050 -> 0.8660 | 0.7063 -> 0.8660 | 0.7036 -> 0.8646 |
+| script_pages_myanmar | 0.6447 -> 0.6859 | 0.6433 -> 0.6846 | 0.6290 -> 0.6846 |
+| script_pages_oriya | 0.6867 -> 0.7463 | 0.6950 -> 0.7463 | 0.6917 -> 0.7441 |
+| script_pages_sinhala | 0.6089 -> 0.9643 | 0.6153 -> 0.9643 | 0.6306 -> 0.9627 |
+| script_pages_tamil | 0.5754 -> 0.9651 | 0.5740 -> 0.9651 | 0.5736 -> 0.9636 |
+| script_pages_telugu | 0.8584 -> 0.9086 | 0.8584 -> 0.9086 | 0.8633 -> 0.9086 |
+| script_pages_tibetan | 0.8499 -> 0.8512 | 0.8452 -> 0.8512 | 0.6462 -> 0.8512 |
+| video_cleartext | 0.2731 -> 0.2731 | 0.2795 -> 0.2795 | 0.2787 -> 0.2787 |
+| web_ara_dev | 0.6692 | 0.6704 | 0.6702 |
+| web_ara_test | 0.7408 | 0.7407 | 0.7416 |
+| web_clean | 0.8863 | 0.8362 -> 0.8922 | 0.8939 |
+| web_lang | 0.8415 | 0.4657 -> 0.8426 | 0.8429 |
+| web_lang2 | 0.8256 | 0.6963 -> 0.8271 | 0.8301 |
+| web_practice | 0.5794 -> 0.5886 | 0.5943 -> 0.6018 | 0.5997 -> 0.6070 |
+
+More than 0.002 lower: `ckb_practice` in `best` and `scene_arabic` in `accurate`, both from spelling (the Kurdish heh is written `U+0647` now, digits stay as printed;
+with digits folded on both sides scene_arabic rises to 0.683), and `scr_p_fhd_feed` in `best` (-0.0022). `web_ara_test` was about 0.40 with the old engine.
+
+Reported sets with the final build (the first two are held out and were scored once):
+
+| set | fast | best | accurate |
+|---|---:|---:|---:|
+| real_bench300 (screens) | 0.7325 | 0.7342 -> 0.7350 | 0.7361 |
+| real_cts200 (many scripts) | 0.9035 | 0.8636 -> 0.9011 | 0.8953 |
+| web_51nb (Chinese pages) | 0.6710 -> 0.6696 | 0.7036 -> 0.7016 | 0.7357 |
+| meme_hard | 0.8647 -> 0.8827 | 0.8827 -> 0.9005 | 0.9040 |
+
+On the phones (Snapdragon 662 and 865, Dimensity 6100+, Tensor G4; 7 to 13 sets each) no score is more than 0.005 below the host, apart from
+handwriting_english: 0.655 against 0.662 in `best`, 0.546 against 0.570 in `fast` (0.552 on the phone with the 19 Dec engine). The build before
+this one read some handwriting pages with the larger Japanese reader by mistake, better but six times slower; `best` uses that reader on unsure lines on purpose.
+
+## Findings without a shipped change (21 Dec)
+
+- **bf16 storage** (`QUESEL_OCR_NCNN_BF16`, experiment switch only). Snapdragon 662, fast, realdev:
+  p50 765 -> 675 ms, p95 2900 -> 2115 ms (readers 425 -> 290 ms; the detector slightly slower,
+  366 -> 375 ms), realdev -0.0013. Rejected: the host gate loses georgian -0.0245,
+  handwriting_english -0.0189, sinhala -0.0077, video -0.0071, curved -0.0047 (all nets but the
+  detector); readers only: georgian -0.0149; readers without the base reader: georgian -0.006,
+  handwriting -0.0068, sinhala -0.0077, kannada -0.0041, and the realdev gain is gone.
+- **Exynos 850** (fast): `--threads 8` and Winograd off change nothing (p50 about 380 ms, p95
+  1150-1230 ms); the defaults stay. Detector on meme_scr at width 432 / 540 / 720: 163 / 245 /
+  412 ms; realdev detector with the band cut 195 -> 146 ms.
+- **INT8 v6 small reader on dot-product phones** (`--int8-models v6_small_rec_fg`, section 13):
+  no speed gain, so it stays off. Best profile with the screenshot settings, p50 ms float ->
+  int8 (two rounds each): Snapdragon 865 realdev 194-195 -> 195-198, meme_scr 395-401 ->
+  415-424, jp_ext_a 775-793 -> 783-810; Dimensity 6100+ realdev 348-350 -> 348-351, meme_scr
+  873-874 -> 876-884, jp_ext_a 1643-1711 -> 1706-1713. Only the two attention blocks are int8,
+  and they are a small part of the reader's time; the gain is the size (21 -> 10 MB).
+- **Mali-G715 Vulkan** (Tensor G4): fp16 arithmetic gives NaN output (ncnn issue 7054), which
+  also produced invalid JSON (`jsonl.cpp` now writes 0 for non-finite numbers).
+  `QUESEL_OCR_VK_FP32=2` (fp16 storage, fp32 arithmetic) is correct: detector 41 ms vs 40 ms on the
+  CPU; `=1` (all fp32) is correct but 77 ms. At width 720 the GPU detector is 72 ms vs 83-105 ms
+  on the CPU, but no whole-page gain: the GPU stays off. The switch is kept for experiments.
+
+## 13. INT8 v6 small reader (`models/v6_small_rec_fg_int8/`, new model)
+
+- What: an INT8 ncnn conversion of `v6_small_rec_fg` made with the stock ncnn quantiser
+  (`ncnn2table` + `ncnn2int8`, ncnn 20261020). Only the two `MultiHeadAttention` blocks
+  (`attention_90`, `attention_91`) are int8; all 43 `Convolution`, 14 `ConvolutionDepthWise`,
+  5 `Gemm` and the LayerNorm/GELU layers stay float (the .bin stores those weights as fp16,
+  half the size of the fp32 float model). Calibration was 950 ground-truth line crops from
+  `jp_ext_a` (300), `dev/realdev` (220), `meme_synth` (150), `documents_forms_receipts` (110),
+  `scene_latin` (100) and `ar_ext_a` (70), cut exactly like the engine's `crop_box` and reader
+  preprocessing (48 px high, right-padded to a multiple of 32 with the normalised-zero value;
+  variable padded width 32-3200, median 224, 672/950 <= 320). `ncnn2table` ran with
+  `shape=[0,0,3]` (no resize, the calibrated shapes vary), `mean=[127.5,127.5,127.5]`,
+  `norm=[0.007843137,...]` (the engine's `(x/255-0.5)/0.5`), `pixel=BGR`, `method=kl`,
+  `thread=2`. Tools: `tools/int835_calib.py`, `tools/int835_line_list.py`,
+  `tools/int835_table_filter.py`, `tools/int835_cmp_lines.py`.
+- Why: ARMv8.2 dot-product CPUs (Snapdragon 855+, Dimensity, Tensor, recent Exynos) run
+  ncnn int8 GEMM/attention kernels faster than fp32; `--int8-models v6_small_rec_fg` switches
+  the reader on such CPUs only (see the engine README), so the Snapdragon 845 (no dot product) is
+  unchanged.
+- Accuracy of the discarded variants, on 1,197 held-out GT line crops (exact text agreement
+  with the float model / character error rate, `tools/int835_cmp_lines.py`): full int8 kl
+  72.8 % / 7.03 %; aciq 69.8 % / 7.50 %; percentile 0.9999 78.3 % / 4.83 %; percentile 1
+  (absmax) 69.1 % / 7.97 %; `method=eq` crashed in ncnn2table (SIGSEGV at the first layer, not
+  used). Page F1 of the full-int8 kl model, best profile, reader in the cascade and kana roles:
+  jp_ext_a 0.4631 -> 0.4443 (-0.0188), meme_hard 0.8827 -> 0.8757 (-0.0070), realdev
+  0.7373 -> 0.7374 (+0.0001) - rejected. Keeping the attention blocks and/or the first
+  convolutions float did not recover it; the last-stage 1x1 convolutions alone already cost
+  4.1 % CER (`conv_82` is the most sensitive single layer). Quantising only the 120x18710 CTC
+  head Gemm gave 0.45 % CER but lost 0.0021 BOW_f1_image on scene_latin (bar 0.002), so it was
+  not adopted either; an equivalent per-output-channel `InnerProduct` head was worse (2.95 %
+  CER) because ncnn's InnerProduct int8 uses one scalar activation scale, unlike Gemm's
+  dynamic per-tile scales.
+- Chosen model (`models/v6_small_rec_fg_int8/`): MHA-only int8, 98.3 % exact / 0.22 % CER on
+  the line-crop check. Host best profile, reader in both roles, BOW_f1_image float -> int8
+  (delta): jp_ext_a 0.4631 -> 0.4625 (-0.0006), meme_hard 0.8827 -> 0.8827 (+0.0000),
+  realdev 0.7373 -> 0.7372 (-0.0000), jp_ext_b 0.5131 -> 0.5137 (+0.0006), scene_japanese
+  0.4877 -> 0.4875 (-0.0001), documents_forms_receipts 0.8364 -> 0.8361 (-0.0003),
+  web_practice 0.5919 -> 0.5914 (-0.0005), video_cleartext 0.2795 -> 0.2820 (+0.0025),
+  scene_latin 0.7076 -> 0.7076 (+0.0000). Size 21.07 MB -> 10.45 MB. Single-thread host line
+  time (`tools/head22_bench.cpp`, width 320): 38.13 -> 36.89 ms; the MHA part of it
+  4.62 -> 3.80 ms (-18 %). x86 has no dot product, so the phone gain must be measured on the
+  Snapdragon 865.
+- Reproduce: generate the crops and list with `tools/int835_calib.py`; run `ncnn2table` with
+  the options above -> `table`; `tools/int835_table_filter.py table table_mha --only
+  attention_90,attention_91`; build the model with the modified ncnn2int8 copy
+  `tools/int835_ncnn2int8.cpp` (it adds `INT8_FLOAT_LAYERS=gemm_0,gemm_1,gemm_2,gemm_3,gemm_4`
+  to keep the Gemm layers float - stock ncnn2int8 quantises every Gemm unconditionally) and
+  `table_mha`; copy `cfg.txt`/`dict.txt` from `v6_small_rec_fg`. The stock float directory is
+  untouched.

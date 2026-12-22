@@ -1,4 +1,7 @@
 #include "recognizer.h"
+
+#include "rtl_order.h"
+#include "perf_hint.h"
 #include "bounded_pool.h"
 
 #include <algorithm>
@@ -187,132 +190,6 @@ uint32_t decode_utf8_cp(const std::string& s, size_t* i) {
     return cp;
 }
 
-// Visual left-to-right (what PaddleOCR's Arabic reader emits) -> logical
-// order, following the Unicode bidi rules for a right-to-left line.  Left-to-
-// right runs (Latin words, numbers) keep their internal order; the line order
-// of runs and right-to-left characters is reversed.  A run continues across
-// neutral characters (spaces, punctuation) only after a Latin letter (bidi W7:
-// numbers after a Latin word are left-to-right) or across a single number
-// separator between digits ("45:90", "25.5"); numbers separated by spaces in
-// Arabic text are separate runs, so "2011 1ی" keeps its order.  Number signs
-// follow bidi W2/W5 (see below).
-bool is_rtl_cp(uint32_t cp) {
-    // Arabic-Indic digits, their number separators and per-mille signs
-    // (U+0660-066C, U+06F0-06F9, U+0609-060A) are numbers (bidi AN/EN), not
-    // right-to-left letters: they keep their order.
-    if ((cp >= 0x0660 && cp <= 0x066C) || (cp >= 0x06F0 && cp <= 0x06F9) ||
-        cp == 0x0609 || cp == 0x060A) return false;
-    return (cp >= 0x0590 && cp <= 0x05FF) || (cp >= 0xFB1D && cp <= 0xFB4F) ||
-           (cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0x0750 && cp <= 0x077F) ||
-           (cp >= 0x08A0 && cp <= 0x08FF) || (cp >= 0x0870 && cp <= 0x089F) ||
-           (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF);
-}
-bool is_digit_cp(uint32_t cp) {
-    return (cp >= '0' && cp <= '9') || (cp >= 0x0660 && cp <= 0x0669) ||
-           (cp >= 0x06F0 && cp <= 0x06F9) || (cp >= 0xFF10 && cp <= 0xFF19);
-}
-bool is_latin_cp(uint32_t cp) {
-    return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
-           (cp >= 0x00C0 && cp <= 0x024F) || (cp >= 0x1E00 && cp <= 0x1EFF) ||
-           (cp >= 0x0370 && cp <= 0x03FF) || (cp >= 0x0400 && cp <= 0x052F);
-}
-bool is_ltr_strong(uint32_t cp) { return is_digit_cp(cp) || is_latin_cp(cp); }
-
-// Number-attached signs (bidi ET next to a digit): %, Arabic percent and
-// per-mille, currency, degree, plus, number sign.
-bool is_number_sign(uint32_t cp) {
-    return cp == '%' || cp == 0x066A || cp == 0x0609 || cp == 0x060A || cp == '$' ||
-           cp == 0x20AC || cp == 0x00A3 || cp == 0x00B0 || cp == '+' || cp == '#';
-}
-// Single separators inside a number (bidi CS/ES between two digits).
-bool is_number_sep(uint32_t cp) {
-    return cp == '.' || cp == ',' || cp == ':' || cp == '/' || cp == '-' || cp == '+' ||
-           cp == 0x066B || cp == 0x066C;
-}
-
-// Logical order of the characters of a right-to-left line given in visual
-// left-to-right order: result[m] is the visual index of logical character m.
-std::vector<size_t> rtl_logical_char_order(const std::vector<uint32_t>& cps) {
-    const size_t n = cps.size();
-    // Left-to-right runs [first, last] in visual order.
-    std::vector<std::pair<size_t, size_t>> runs;
-    size_t i = 0;
-    while (i < n) {
-        if (!is_ltr_strong(cps[i])) {
-            ++i;
-            continue;
-        }
-        size_t last = i;
-        bool latin = is_latin_cp(cps[i]);
-        size_t j = i + 1;
-        while (j < n && !is_rtl_cp(cps[j])) {
-            if (is_ltr_strong(cps[j])) {
-                const size_t gap = j - last - 1;
-                const bool sep = gap == 1 && is_digit_cp(cps[last]) && is_digit_cp(cps[j]) &&
-                                 is_number_sep(cps[last + 1]);
-                if (gap > 0 && !latin && !sep) break;
-                last = j;
-                latin |= is_latin_cp(cps[j]);
-            }
-            ++j;
-        }
-        // Signs (%, $, ...) attach to a number only when it is a European number
-        // (bidi W5): the first strong character before it in logical order (to
-        // its right on screen) is Latin or the line start.  After an Arabic
-        // letter the number is an Arabic number (W2) and the sign stays a
-        // separate neutral: "خصم 50% اليوم" is shown as "اليوم %50 خصم".
-        bool arabic_number = false;
-        for (size_t q = last + 1; q < n; ++q) {
-            if (is_rtl_cp(cps[q])) { arabic_number = true; break; }
-            if (is_latin_cp(cps[q])) break;
-        }
-        size_t first = i;
-        if (!arabic_number) {
-            if (first > 0 && is_digit_cp(cps[first]) && is_number_sign(cps[first - 1]) &&
-                (runs.empty() || runs.back().second < first - 1))
-                --first;
-            if (last + 1 < n && is_digit_cp(cps[last]) && is_number_sign(cps[last + 1])) ++last;
-        }
-        runs.emplace_back(first, last);
-        i = last + 1;
-    }
-    // Emit from right to left: runs as a whole (visual order), other characters one by one.
-    std::vector<size_t> order;
-    order.reserve(n);
-    size_t r = runs.size();
-    size_t k = n;
-    while (k > 0) {
-        if (r > 0 && runs[r - 1].second == k - 1) {
-            for (size_t q = runs[r - 1].first; q <= runs[r - 1].second; ++q) order.push_back(q);
-            k = runs[r - 1].first;
-            --r;
-        } else {
-            order.push_back(k - 1);
-            --k;
-        }
-    }
-    return order;
-}
-
-std::string visual_to_logical_rtl(const std::string& s) {
-    std::vector<uint32_t> cps;
-    std::vector<std::string> parts;
-    bool any_rtl = false;
-    for (size_t i = 0; i < s.size();) {
-        size_t start = i;
-        const uint32_t cp = decode_utf8_cp(s, &i);
-        cps.push_back(cp);
-        parts.push_back(s.substr(start, i - start));
-        any_rtl |= is_rtl_cp(cp);
-    }
-    if (!any_rtl) return s;  // no right-to-left letter: the line reads left to right
-    const std::vector<size_t> order = rtl_logical_char_order(cps);
-    std::string out;
-    out.reserve(s.size());
-    for (size_t k : order) out += parts[k];
-    return out;
-}
-
 std::string drop_arabic_marks(const std::string& s) {
     std::string out;
     out.reserve(s.size());
@@ -373,7 +250,7 @@ bool tess_preprocess(const cv::Mat& crop, const TessOptions& opt, cv::Mat* out,
     const double scale = static_cast<double>(H) / static_cast<double>(gray.rows);
     const int W = std::max(1, static_cast<int>(std::lround(gray.cols * scale)));
     cv::Mat img;
-    cv::resize(gray, img, cv::Size(W, H), 0, 0,
+    resize_u8(gray, img, cv::Size(W, H),
                scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
 
     int polarity = opt.polarity;
@@ -468,6 +345,33 @@ std::string strip_invisible_format(const std::string& s) {
     return out;
 }
 
+// On outlined or noisy text the models of Indian scripts write a stop, slash, comma, ... for
+// the gap between two words. A mark glued to letters on both sides is rare in print, so a line
+// with two or more of them, or an unsure line with one, gets spaces instead.
+void indic_gap_marks(std::vector<std::string*> c, bool unsure) {
+    auto cp = [&](size_t k) {
+        size_t i = 0;
+        return c[k]->empty() ? 0u : static_cast<uint32_t>(decode_utf8_cp(*c[k], &i));
+    };
+    auto letter = [&](size_t k) {
+        const uint32_t x = cp(k);
+        return x >= 0x900 && x <= 0xDFF && x != 0x964 && x != 0x965 && ((x & 0x7F) < 0x66 || (x & 0x7F) > 0x6F);
+    };
+    // Letters of the word that ends before (d < 0) or starts after (d > 0) the mark.
+    auto length = [&](size_t k, int d) {
+        int n = 0;
+        for (long i = static_cast<long>(k) + d; i >= 0 && i < static_cast<long>(c.size()) && letter(static_cast<size_t>(i)); i += d) ++n;
+        return n;
+    };
+    std::vector<size_t> marks;
+    for (size_t k = 1; k + 1 < c.size(); ++k)
+        if (c[k]->size() == 1 && std::strchr(".,;/|!'(", (*c[k])[0]) && std::min(length(k, -1), length(k, 1)) >= 2 &&
+            std::max(length(k, -1), length(k, 1)) >= 3)  // not a dotted abbreviation
+            marks.push_back(k);
+    if (marks.size() >= (unsure ? 1u : 2u))
+        for (size_t k : marks) *c[k] = " ";
+}
+
 bool tess_recognize(const cv::Mat& crop, const TessOptions& opt,
                     tesseract::TessBaseAPI* api, RecOutcome* out,
                     std::string* err) {
@@ -512,7 +416,7 @@ bool tess_recognize(const cv::Mat& crop, const TessOptions& opt,
     text = trim_ws(text);
 
     std::vector<TessWord> words;
-    tesseract::ResultIterator* it = api->GetIterator();
+    std::unique_ptr<tesseract::ResultIterator> it(api->GetIterator());  // owned by the caller
     if (it) {
         it->Begin();
         do {
@@ -601,6 +505,23 @@ bool tess_recognize(const cv::Mat& crop, const TessOptions& opt,
         }
     }
 
+    {
+        std::vector<std::string> cps;
+        for (size_t i = 0; i < text.size();) {
+            const size_t st = i;
+            decode_utf8_cp(text, &i);
+            cps.push_back(text.substr(st, i - st));
+        }
+        std::vector<std::string*> a, b;
+        for (std::string& s : cps) a.push_back(&s);
+        for (CtcCharSpan& s : out->chars) b.push_back(&s.text);
+        const bool unsure = api->MeanTextConf() < 60;
+        indic_gap_marks(std::move(a), unsure);
+        indic_gap_marks(std::move(b), unsure);
+        text.clear();
+        for (const std::string& s : cps) text += s;
+    }
+
     float conf = static_cast<float>(api->MeanTextConf()) / 100.0f;
     if (!(conf > 0.0f) && conf_n > 0) {
         conf = static_cast<float>(conf_sum / static_cast<double>(conf_n));
@@ -626,6 +547,7 @@ bool tess_recognize(const cv::Mat& crop, const TessOptions& opt,
     out->path.clear();
     out->text_span.clear();
     out->ok = true;
+    out->tesseract = true;
     return true;
 }
 #endif  // QUESEL_OCR_TESS
@@ -677,11 +599,12 @@ bool RecModel::load(const std::string& dir, bool fp16, bool vulkan, int threads,
     }
     set.img_h = cfg.get_int("rec_img_h", 48);
     set.img_w_max = cfg.get_int("rec_img_w_max", 320);
+    set.w_scale = cfg.get_double("rec_w_scale", 1.0);
+    if (!(set.w_scale > 0.0)) set.w_scale = 1.0;
     set.num_classes = cfg.get_int("rec_num_classes", 0);
     set.use_space = cfg.get_int("rec_use_space", 0) != 0;
     set.rtl = cfg.get_int("rec_rtl", 0) != 0;
     set.strip_ar_marks = cfg.get_int("rec_strip_ar_marks", 0) != 0;
-    set.ascii_digits = cfg.get_int("rec_ascii_digits", 0) != 0;
     set.input_blob = cfg.get_str("rec_input_blob", "in0");
     set.output_blob = cfg.get_str("rec_output_blob", "out0");
     Dict dict;
@@ -698,12 +621,24 @@ bool RecModel::load(const std::string& dir, bool fp16, bool vulkan, int threads,
     set.use_space = set.num_classes == static_cast<int>(set.chars.size()) + 2;
 
     net.opt.num_threads = threads_per_worker;
-    apply_net_options(net.opt, omp_blocktime);
+    apply_net_options(net.opt, omp_blocktime, NetRole::kReader);
+    if (const char* ex = std::getenv("QUESEL_OCR_NCNN_BF16_EXCLUDE")) {
+        // Experiment: comma-separated substrings of reader directories kept out of bf16.
+        std::string list(ex);
+        size_t pos = 0;
+        while (pos <= list.size()) {
+            const size_t e = std::min(list.find(',', pos), list.size());
+            const std::string item = list.substr(pos, e - pos);
+            if (!item.empty() && dir.find(item) != std::string::npos) net.opt.use_bf16_storage = false;
+            pos = e + 1;
+        }
+    }
     net.opt.use_fp16_packed = fp16;
     net.opt.use_fp16_storage = fp16;
     net.opt.use_fp16_arithmetic = fp16;
 #if NCNN_VULKAN
     net.opt.use_vulkan_compute = vulkan;
+    if (vulkan) apply_vulkan_precision(net.opt);
 #else
     (void)vulkan;
 #endif
@@ -724,14 +659,14 @@ bool RecModel::preprocess(const cv::Mat& crop, ncnn::Mat* out,
                           int* resized_w_out, int* pad_w_out) const {
     const int h = crop.rows;
     const int w = crop.cols;
-    const double ratio = static_cast<double>(w) / static_cast<double>(h);
+    const double ratio = set.w_scale * static_cast<double>(w) / static_cast<double>(h);
     // Python round() is half-to-even.
     int resized_w =
         static_cast<int>(std::max(16.0, std::nearbyint(static_cast<double>(set.img_h) * ratio)));
     resized_w = std::min(resized_w, std::max(set.img_w_max, 3200));
 
     cv::Mat resized;
-    cv::resize(crop, resized, cv::Size(resized_w, set.img_h), 0, 0, cv::INTER_LINEAR);
+    resize_u8(crop, resized, cv::Size(resized_w, set.img_h), cv::INTER_LINEAR);
     const int pad_w = static_cast<int>(std::ceil(resized_w / 32.0)) * 32;
 
     float lut[256];
@@ -754,6 +689,95 @@ bool RecModel::preprocess(const cv::Mat& crop, ncnn::Mat* out,
     if (resized_w_out) *resized_w_out = resized_w;
     if (pad_w_out) *pad_w_out = pad_w;
     return true;
+}
+
+void spell_text(bool rtl, bool strip_ar_marks, RecOutcome* outcome) {
+    std::vector<std::string> parts;
+    std::vector<int> part_span;
+    for (size_t k = 0; k < outcome->chars.size(); ++k) {
+        parts.push_back(outcome->chars[k].text);
+        part_span.push_back(static_cast<int>(k));
+    }
+    // Annotated post-processing: the same transformations as before, on parts +
+    // span indices, so `text_span` maps every final code point to its CTC span
+    // (-1 for a space inserted by split_arabic_ltr).
+    auto part_cp = [](const std::string& p) {
+        size_t k = 0;
+        return decode_utf8_cp(p, &k);
+    };
+    if (strip_ar_marks) {
+        std::vector<std::string> np;
+        std::vector<int> ns;
+        np.reserve(parts.size());
+        ns.reserve(parts.size());
+        for (size_t k = 0; k < parts.size(); ++k) {
+            const uint32_t cp = part_cp(parts[k]);
+            if (cp == 0x0640 || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670) continue;
+            np.push_back(std::move(parts[k]));
+            ns.push_back(part_span[k]);
+        }
+        parts = std::move(np);
+        part_span = std::move(ns);
+    }
+    if (rtl) {
+        bool any_rtl = false;
+        std::vector<uint32_t> cps;
+        cps.reserve(parts.size());
+        for (const std::string& p : parts) {
+            const uint32_t cp = part_cp(p);
+            cps.push_back(cp);
+            any_rtl |= is_rtl_cp(cp);
+        }
+        if (any_rtl) {
+            std::vector<char> mirrored;
+            const std::vector<size_t> order = rtl_logical_char_order(cps, &mirrored);
+            std::vector<std::string> np;
+            std::vector<int> ns;
+            np.reserve(parts.size());
+            ns.reserve(parts.size());
+            for (size_t k : order) {
+                const char* m = mirrored[k] ? mirrored_bracket(cps[k]) : nullptr;
+                np.push_back(m ? std::string(m) : std::move(parts[k]));
+                ns.push_back(part_span[k]);
+            }
+            // A comma, full stop, ... belongs to the word before it; the reader often sees the
+            // gap on its other side: "a ،b" -> "a، b".
+            for (size_t k = 1; k + 2 < np.size(); ++k)
+                if (np[k] == " " && np[k - 1] != " " && is_clause_mark(part_cp(np[k + 1])) &&
+                    is_rtl_cp(part_cp(np[k - 1])) && is_rtl_letter_cp(part_cp(np[k + 2]))) {
+                    std::swap(np[k], np[k + 1]);
+                    std::swap(ns[k], ns[k + 1]);
+                }
+            parts = std::move(np);
+            part_span = std::move(ns);
+        }
+    }
+    {
+        std::vector<std::string> np;
+        std::vector<int> ns;
+        np.reserve(parts.size() + 8);
+        ns.reserve(parts.size() + 8);
+        uint32_t prev2_cp = 0, prev_cp = 0;
+        for (size_t k = 0; k < parts.size(); ++k) {
+            const uint32_t cp = part_cp(parts[k]);
+            if (prev_cp &&
+                (arabic_ltr_split_pair(prev_cp, cp) || clause_split(prev2_cp, prev_cp, cp))) {
+                np.push_back(" ");
+                ns.push_back(-1);
+            }
+            np.push_back(std::move(parts[k]));
+            ns.push_back(part_span[k]);
+            prev2_cp = prev_cp;
+            prev_cp = cp;
+        }
+        parts = std::move(np);
+        part_span = std::move(ns);
+    }
+    std::string text;
+    text.reserve(outcome->chars.size() + 8);
+    for (const std::string& p : parts) text += p;
+    outcome->text_span = std::move(part_span);
+    outcome->text = text;
 }
 
 bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
@@ -793,8 +817,6 @@ bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
 
     const int nchars = static_cast<int>(set.chars.size());
     const int space_cls = set.use_space && C == nchars + 2 ? nchars + 1 : -1;
-    std::vector<std::string> parts;   // one entry per UTF-8 code point, visual order
-    std::vector<int> part_span;       // chars index per part
     double conf_sum = 0.0;
     int conf_count = 0;
     float min_p = 1.f;
@@ -841,7 +863,7 @@ bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
                 if (margin < min_margin) min_margin = margin;
                 if (!ch.empty()) {
                     CtcCharSpan span;
-                    span.text = ch;
+                    span.text = std::move(ch);
                     span.first_frame = t;
                     span.last_frame = t;
                     span.prob = best_p;
@@ -851,8 +873,6 @@ bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
                     cur_peak_p = best_p;
                     outcome->chars.push_back(span);
                     cur_span = static_cast<int>(outcome->chars.size()) - 1;
-                    parts.push_back(std::move(ch));
-                    part_span.push_back(cur_span);
                 }
             }
         } else if (best != 0 && cur_span >= 0) {
@@ -866,83 +886,7 @@ bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
         }
         prev = best;
     }
-    // Annotated post-processing: the same transformations as before, on parts +
-    // span indices, so `text_span` maps every final code point to its CTC span
-    // (-1 for a space inserted by split_arabic_ltr).
-    auto part_cp = [](const std::string& p) {
-        size_t k = 0;
-        return decode_utf8_cp(p, &k);
-    };
-    if (set.strip_ar_marks) {
-        std::vector<std::string> np;
-        std::vector<int> ns;
-        np.reserve(parts.size());
-        ns.reserve(parts.size());
-        for (size_t k = 0; k < parts.size(); ++k) {
-            const uint32_t cp = part_cp(parts[k]);
-            if (cp == 0x0640 || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670) continue;
-            np.push_back(std::move(parts[k]));
-            ns.push_back(part_span[k]);
-        }
-        parts = std::move(np);
-        part_span = std::move(ns);
-    }
-    if (set.rtl) {
-        bool any_rtl = false;
-        std::vector<uint32_t> cps;
-        cps.reserve(parts.size());
-        for (const std::string& p : parts) {
-            const uint32_t cp = part_cp(p);
-            cps.push_back(cp);
-            any_rtl |= is_rtl_cp(cp);
-        }
-        if (any_rtl) {
-            const std::vector<size_t> order = rtl_logical_char_order(cps);
-            std::vector<std::string> np;
-            std::vector<int> ns;
-            np.reserve(parts.size());
-            ns.reserve(parts.size());
-            for (size_t k : order) {
-                np.push_back(std::move(parts[k]));
-                ns.push_back(part_span[k]);
-            }
-            parts = std::move(np);
-            part_span = std::move(ns);
-        }
-    }
-    if (set.ascii_digits) {
-        for (std::string& p : parts) {
-            const uint32_t cp = part_cp(p);
-            if (cp >= 0x0660 && cp <= 0x0669)
-                p = std::string(1, static_cast<char>('0' + cp - 0x0660));
-            else if (cp >= 0x06F0 && cp <= 0x06F9)
-                p = std::string(1, static_cast<char>('0' + cp - 0x06F0));
-        }
-    }
-    {
-        std::vector<std::string> np;
-        std::vector<int> ns;
-        np.reserve(parts.size() + 8);
-        ns.reserve(parts.size() + 8);
-        uint32_t prev_cp = 0;
-        for (size_t k = 0; k < parts.size(); ++k) {
-            const uint32_t cp = part_cp(parts[k]);
-            if (prev_cp && arabic_ltr_split_pair(prev_cp, cp)) {
-                np.push_back(" ");
-                ns.push_back(-1);
-            }
-            np.push_back(std::move(parts[k]));
-            ns.push_back(part_span[k]);
-            prev_cp = cp;
-        }
-        parts = std::move(np);
-        part_span = std::move(ns);
-    }
-    std::string text;
-    text.reserve(outcome->chars.size() + 8);
-    for (const std::string& p : parts) text += p;
-    outcome->text_span = std::move(part_span);
-    outcome->text = text;
+    spell_text(set.rtl, set.strip_ar_marks, outcome);
     outcome->confidence =
         conf_count > 0 ? static_cast<float>(conf_sum / conf_count) : 0.f;
     outcome->min_prob = conf_count > 0 ? min_p : 0.f;
@@ -1080,6 +1024,7 @@ bool RecPool::run(const std::vector<cv::Mat>& crops, std::vector<RecOutcome>* ou
 }
 
 void RecPool::Impl::worker_main(int cpu, bool fast) {
+    PerfThreadScope perf_scope;  // joins the Options::perf_hint session
     pin_current_thread(cpu);
     // One pool allocator per worker thread: avoids the mutex-locked shared
     // PoolAllocator on the Net and keeps recycled buffers cache-local.
@@ -1211,6 +1156,9 @@ struct RecScheduler::Impl {
 
     mutable std::mutex readers_m;
     std::map<std::string, std::shared_ptr<RecModel>> readers;
+    std::map<std::string, uint64_t> last_use;  // reader -> use_clock of its last job
+    uint64_t use_clock = 0;
+    std::string base;
     double load_ms_acc = 0.0;
 
     std::vector<std::thread> threads;
@@ -1235,6 +1183,7 @@ struct RecScheduler::Impl {
     std::shared_ptr<RecModel> get_reader(const std::string& dir, int threads_per_worker,
                                          std::string* err) {
         std::lock_guard<std::mutex> lk(readers_m);
+        last_use[dir] = ++use_clock;
         auto it = readers.find(dir);
         if (it != readers.end()) return it->second;
         auto model = std::make_shared<RecModel>();
@@ -1384,6 +1333,7 @@ struct RecScheduler::Impl {
 
     void worker_main(int id) {
         WorkerLocal& wl = *locals[static_cast<size_t>(id)];
+        PerfThreadScope perf_scope;  // joins the Options::perf_hint session
         pin_current_thread(wl.cpu);
         for (;;) {
             std::shared_ptr<Job> job;
@@ -1432,6 +1382,7 @@ bool RecScheduler::init(const std::string& base_dir, int workers, bool fp16, boo
     impl_->omp_blocktime = omp_blocktime;
     impl_->pool_cap_bytes = pool_cap_bytes;
     impl_->locked_allocators = multi_thread_readers;
+    impl_->base = base_dir;
     std::string e;
     if (!impl_->get_reader(base_dir, 1, &e)) {
         if (err) *err = e;
@@ -1520,6 +1471,29 @@ void RecScheduler::trim() {
         release_pool(wl->blob_mt.get());
         release_pool(wl->ws_mt.get());
     }
+}
+
+std::vector<std::string> RecScheduler::drop_readers(size_t keep) {
+    std::vector<std::string> dropped;
+    std::unique_lock<std::mutex> lk(impl_->m);
+    impl_->idle_cv.wait(lk, [&] { return impl_->active == 0; });
+    std::lock_guard<std::mutex> rk(impl_->readers_m);
+    while (impl_->readers.size() > keep + 1) {
+        auto old = impl_->readers.end();
+        for (auto it = impl_->readers.begin(); it != impl_->readers.end(); ++it)
+            if (it->first != impl_->base &&
+                (old == impl_->readers.end() || impl_->last_use[it->first] < impl_->last_use[old->first]))
+                old = it;
+        if (old == impl_->readers.end()) break;
+#if QUESEL_OCR_TESS
+        // No job runs while `m` is held, so the workers' Tesseract instances are free.
+        for (auto& wl : impl_->locals)
+            if (wl) wl->tess_apis.erase(old->second.get());
+#endif
+        dropped.push_back(old->first);
+        impl_->readers.erase(old);
+    }
+    return dropped;
 }
 
 double RecScheduler::load_ms() const {

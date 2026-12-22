@@ -2,6 +2,7 @@
 // pixel entry point (Engine::run_pixels).
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstdio>
 #include <filesystem>
@@ -93,6 +94,102 @@ void test_parse_options() {
         CHECK(rb.rec_omp_blocktime == 0);
         CHECK(rb.omp_blocktime == -1);
         CHECK(rb.script_rec_dirs.empty());
+    }
+
+    // Android performance hint: on by default (2, heartbeat 50 ms), 0..2, target >= 1 ms.
+    {
+        quesel_ocr::Options ph;
+        quesel_ocr::TessOptions pht;
+        std::vector<std::string> phu;
+        CHECK(ph.perf_hint == 2);
+        CHECK(ph.perf_hint_target_ms == 33);
+        CHECK(ph.perf_hint_tick_ms == 50);
+        CHECK(quesel_ocr::parse_options({"--perf-hint", "1", "--perf-hint-target-ms", "50",
+                                    "--perf-hint-tick-ms", "0"},
+                                   &ph, &pht, &phu).empty());
+        CHECK(ph.perf_hint == 1);
+        CHECK(ph.perf_hint_tick_ms == 0);
+        CHECK(ph.perf_hint_target_ms == 50);
+        CHECK(phu.empty());
+        CHECK(!quesel_ocr::parse_options({"--perf-hint", "3"}, &ph, &pht, &phu).empty());
+        CHECK(!quesel_ocr::parse_options({"--perf-hint-target-ms", "0"}, &ph, &pht, &phu).empty());
+    }
+
+    // --kana-top1-evidence (default off).
+    {
+        quesel_ocr::Options ko;
+        quesel_ocr::TessOptions kt;
+        std::vector<std::string> ku;
+        CHECK(quesel_ocr::parse_options({}, &ko, &kt, &ku).empty());
+        CHECK(!ko.kana_top1_evidence);
+        CHECK(quesel_ocr::parse_options({"--kana-top1-evidence", "1"}, &ko, &kt, &ku).empty());
+        CHECK(ko.kana_top1_evidence);
+        CHECK(ku.empty());
+        CHECK(ko.new_script_base_veto == 0.0);
+        CHECK(quesel_ocr::parse_options({"--new-script-base-veto", "0.95"}, &ko, &kt, &ku).empty());
+        CHECK(ko.new_script_base_veto == 0.95);
+        CHECK(!quesel_ocr::parse_options({"--new-script-base-veto", "2"}, &ko, &kt, &ku).empty());
+    }
+
+    // Screenshot detector options (default off = identical to master).
+    {
+        quesel_ocr::Options so;
+        quesel_ocr::TessOptions st;
+        std::vector<std::string> su;
+        CHECK(quesel_ocr::parse_options({}, &so, &st, &su).empty());
+        CHECK(so.det_collapse_bands == 0);
+        CHECK(so.det_collapse_keep == 16);
+        CHECK(so.det_collapse_tol == 10);
+        CHECK(so.det_screen_min_short == 0);
+        CHECK(so.det_screen_min_aspect == 0.0);
+        CHECK(!so.det_screen_landscape);
+        CHECK(quesel_ocr::parse_options({"--det-collapse-bands", "32", "--screen-min-short", "600",
+                                    "--screen-min-aspect", "1.9", "--screen-landscape", "1"},
+                                   &so, &st, &su)
+                  .empty());
+        CHECK(so.det_collapse_bands == 32);
+        CHECK(so.det_screen_min_short == 600);
+        CHECK(so.det_screen_min_aspect == 1.9);
+        CHECK(so.det_screen_landscape);
+        CHECK(!quesel_ocr::parse_options({"--det-collapse-bands", "-1"}, &so, &st, &su).empty());
+        CHECK(!quesel_ocr::parse_options({"--det-collapse-keep", "1"}, &so, &st, &su).empty());
+        CHECK(!quesel_ocr::parse_options({"--det-collapse-tol", "300"}, &so, &st, &su).empty());
+        // picture blocks of screenshots detected again alone
+        quesel_ocr::Options bo;
+        CHECK(quesel_ocr::parse_options({}, &bo, &st, &su).empty());
+        CHECK(bo.det_screen_blocks == 0);
+        CHECK(bo.det_block_max_ratio == 2.0);
+        CHECK(bo.det_block_gain == 1.4);
+        CHECK(!bo.det_block_photo);
+        CHECK(quesel_ocr::parse_options({"--screen-blocks", "600", "--screen-block-max-ratio", "1.0",
+                                    "--screen-block-gain", "2", "--screen-block-photo", "1"},
+                                   &bo, &st, &su)
+                  .empty());
+        CHECK(bo.det_screen_blocks == 600);
+        CHECK(bo.det_block_max_ratio == 1.0);
+        CHECK(bo.det_block_gain == 2.0);
+        CHECK(bo.det_block_photo);
+        CHECK(bo.cls_window_aspect == 0.0);
+        CHECK(bo.page_prior_strong == 0 && bo.det_photo_first == 0.0);
+        CHECK(quesel_ocr::parse_options({"--page-prior-strong", "3", "--photo-first-scale", "0.75", "--photo-small-px", "12", "--photo-max-flat", "0.7"},
+                                   &bo, &st, &su)
+                  .empty());
+        CHECK(bo.page_prior_strong == 3 && bo.det_photo_first == 0.75 && bo.det_photo_small_px == 12.0 && bo.det_photo_max_flat == 0.7);
+        CHECK(quesel_ocr::parse_options({"--cls-window", "8", "--lang-route", "lr", "--lang-rec", "vie=a/vie",
+                                    "--lang-rec", "srp=b", "--lang-min-words", "4", "--lang-min-share", "0.1"},
+                                   &bo, &st, &su)
+                  .empty());
+        CHECK(bo.cls_window_aspect == 8.0);
+        CHECK(bo.lang_route_dir == "lr");
+        CHECK(bo.lang_rec_dirs.size() == 2 && bo.lang_rec_dirs.at("vie") == "a/vie");
+        CHECK(bo.flat_rec_dirs.empty() && bo.flat_rec_share == 0.5);
+        CHECK(quesel_ocr::parse_options({"--flat-rec", "devanagari=a/deva", "--flat-rec-share", "0.6"}, &bo, &st, &su).empty());
+        CHECK(bo.flat_rec_dirs.at("devanagari") == "a/deva" && bo.flat_rec_share == 0.6);
+        CHECK(!quesel_ocr::parse_options({"--flat-rec", "devanagari"}, &bo, &st, &su).empty());
+        CHECK(bo.lang_min_words == 4 && bo.lang_min_share == 0.1);
+        CHECK(!quesel_ocr::parse_options({"--lang-rec", "vie"}, &bo, &st, &su).empty());
+        CHECK(!quesel_ocr::parse_options({"--screen-blocks", "-1"}, &bo, &st, &su).empty());
+        CHECK(!quesel_ocr::parse_options({"--screen-block-max-ratio", "0"}, &bo, &st, &su).empty());
     }
 
     // INT8 model switch options (default off = identical to master).
@@ -432,6 +529,52 @@ void test_missing_reader() {
     }
 }
 
+// probe_cpu_layout: tries the default layout first, writes a tried layout to the options and
+// leaves the per-image options alone.
+void test_probe_layout() {
+    const std::filesystem::path root = find_repo_root();
+    if (root.empty()) {
+        std::printf("SKIP probe_layout: repository root not found\n");
+        return;
+    }
+    std::vector<std::string> images;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(root / "data" / "parity" / "images",
+                                                              ec)) {
+        if (e.is_regular_file(ec)) images.push_back(e.path().string());
+    }
+    if (images.empty()) {
+        std::printf("SKIP probe_layout: no images in data/parity/images\n");
+        return;
+    }
+    std::sort(images.begin(), images.end());
+    cv::Mat bgr = cv::imread(images.front(), cv::IMREAD_COLOR);
+    quesel_ocr::Options opts;
+    opts.det_dir = (root / "models" / "v6_tiny_det").string();
+    opts.rec_dir = (root / "models" / "v6_tiny_rec").string();
+    opts.min_conf = 0.8f;
+    quesel_ocr::ProbeResult pr;
+    CHECK(!quesel_ocr::probe_cpu_layout(&opts, cv::Mat(), 1, &pr).empty());  // empty page: error
+    const std::string err = quesel_ocr::probe_cpu_layout(&opts, bgr, 1, &pr);
+    CHECK(err.empty());
+    if (!err.empty()) {
+        std::printf("probe error: %s\n", err.c_str());
+        return;
+    }
+    CHECK(!pr.layouts.empty() && pr.layouts.front().name == "default");
+    bool found = false;
+    for (const quesel_ocr::LayoutTiming& l : pr.layouts) {
+        CHECK(l.median_ms > 0);
+        if (l.name == pr.chosen) {
+            found = true;
+            CHECK(opts.threads == l.threads && opts.rec_workers == l.rec_workers &&
+                  opts.big_cores == l.big_cores && opts.pin_workers == l.pin_workers);
+        }
+    }
+    CHECK(found);
+    CHECK(std::fabs(opts.min_conf - 0.8f) < 1e-6f);  // non-layout options unchanged
+}
+
 }  // namespace
 
 int main() {
@@ -439,6 +582,7 @@ int main() {
     test_load_profile();
     test_run_pixels();
     test_missing_reader();
+    test_probe_layout();
     if (failures == 0) {
         std::printf("test_options: all checks passed\n");
         return 0;

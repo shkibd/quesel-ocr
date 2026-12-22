@@ -1,3 +1,8 @@
+#include "collapse_map.h"
+#include "lang_route.h"
+#include "perf_hint.h"
+#include "ar_spelling.h"
+#include "number_merge.h"
 #include "quesel_ocr/quesel_ocr.h"
 
 #include <algorithm>
@@ -204,6 +209,34 @@ std::string dominant_script(const std::string& s) {
     return std::string();
 }
 
+// --page-prior-strong: the lines to show to the script's own reader before the page is taken for its script,
+// at most 3 of the most confident ones, cut to 10 line heights.
+std::vector<cv::Mat> prior_probe_crops(const std::vector<size_t>& jobs, const std::vector<cv::Mat>& crops,
+                                       const std::vector<ScriptPrediction>& preds, int script) {
+    std::vector<std::pair<float, size_t>> v;
+    for (size_t i : jobs) {
+        const cv::Mat& c = crops[i];
+        if (preds[i].top1 == script && c.cols >= 64 && static_cast<long long>(c.cols) >= 2LL * c.rows)
+            v.push_back({preds[i].p1, i});
+    }
+    std::stable_sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+    if (v.size() > 3) v.resize(3);
+    std::vector<cv::Mat> out;
+    for (const auto& e : v) {
+        const cv::Mat& c = crops[e.second];
+        const int maxw = std::max(1, 10 * c.rows);
+        out.push_back(c.cols > maxw ? c(cv::Rect(0, 0, maxw, c.rows)) : c);
+    }
+    return out;
+}
+
+// Most of the shown lines came out in the script.
+bool prior_probe_confirms(const std::vector<RecOutcome>& outs, const std::string& script) {
+    size_t n = 0;
+    for (const RecOutcome& o : outs) n += o.ok && dominant_script(o.text) == script;
+    return n > 0 && 2 * n > outs.size();
+}
+
 bool is_kurdish_ext_cp(uint32_t cp) {
     switch (cp) {
         case 0x067E: case 0x0686: case 0x0698: case 0x06A4: case 0x06AF:
@@ -247,6 +280,54 @@ bool has_sorani_letter(const std::string& s) {
         if (is_sorani_only_cp(next_cp(s, &i))) return true;
     }
     return false;
+}
+
+// Letters of Uyghur, Urdu, Pashto and Sindhi that neither Sorani nor Arabic or Persian has. The
+// Arabic reader writes them, so a page with several of them is not Kurdish.
+bool is_other_arabic_script_cp(uint32_t c) {
+    switch (c) {
+        case 0x6AD: case 0x6C7: case 0x6C8: case 0x6CB: case 0x6D0:              // Uyghur
+        case 0x679: case 0x688: case 0x691: case 0x6BA: case 0x6D2:              // Urdu
+        case 0x67C: case 0x689: case 0x693: case 0x696: case 0x69A: case 0x6AB:  // Pashto
+        case 0x6BC: case 0x67B: case 0x680: case 0x684: case 0x683: case 0x687:  // Sindhi
+        case 0x67F: case 0x67A: case 0x68C: case 0x68F: case 0x68A: case 0x68D:
+        case 0x699: case 0x6A6: case 0x6AA: case 0x6B3: case 0x6B1: case 0x6BB:
+            return true;
+        default: return false;
+    }
+}
+
+// The lines hold at least 3 such letters, and more of them than of the letters only Sorani has
+// (Uyghur shares OE and AE with it).
+bool other_arabic_script_page(const std::vector<std::string>& texts) {
+    int other = 0, sorani = 0;
+    for (const std::string& t : texts)
+        for (size_t i = 0; i < t.size();) {
+            const uint32_t c = next_cp(t, &i);
+            other += is_other_arabic_script_cp(c) ? 1 : 0;
+            sorani += c == 0x695 || c == 0x6B5 || c == 0x6CE;
+        }
+    return other >= 3 && other > sorani;
+}
+
+// --photo-max-flat: largest share of pixels (sampled on a 256-cell grid) whose
+// grey levels lie within 12 of one level.
+double flat_share(const cv::Mat& bgr) {
+    const int sy = std::max(1, bgr.rows / 256), sx = std::max(1, bgr.cols / 256);
+    std::array<int, 256> h{};
+    int n = 0;
+    for (int y = 0; y < bgr.rows; y += sy) {
+        const uchar* p = bgr.ptr<uchar>(y);
+        for (int x = 0; x < bgr.cols; x += sx, ++n)
+            ++h[static_cast<size_t>((29 * p[3 * x] + 150 * p[3 * x + 1] + 77 * p[3 * x + 2]) >> 8)];
+    }
+    int best = 0;
+    for (int c = 0; c < 256; ++c) {
+        int s = 0;
+        for (int k = std::max(0, c - 12); k <= std::min(255, c + 12); ++k) s += h[static_cast<size_t>(k)];
+        best = std::max(best, s);
+    }
+    return n ? static_cast<double>(best) / n : 0.0;
 }
 
 // Page rule for --rec-ckb: at least min_lines Arabic-reader lines contain a
@@ -373,7 +454,7 @@ bool make_tta_variant(const cv::Mat& crop, TtaKind kind, cv::Mat* out,
                 *variant_to_crop = ident;
                 return true;
             }
-            cv::resize(crop, *out, cv::Size(nw, h), 0, 0, cv::INTER_LINEAR);
+            resize_u8(crop, *out, cv::Size(nw, h), cv::INTER_LINEAR);
             const double sx = static_cast<double>(w) / static_cast<double>(nw);
             *variant_to_crop = {sx, 0, 0, 0, 1, 0, 0, 0, 1};
             *geom_w = nw;
@@ -561,6 +642,7 @@ public:
 
 private:
     void worker_main(int wid) {
+        PerfThreadScope perf_scope;  // joins the Options::perf_hint session
         uint64_t seen = 0;
         std::unique_lock<std::mutex> lk(m_);
         for (;;) {
@@ -607,6 +689,264 @@ private:
 }  // namespace
 
 namespace {
+
+// --det-collapse-bands: a row is uniform when every pixel is within tol of its first pixel in
+// each channel.
+std::vector<char> uniform_rows(const cv::Mat& bgr, int tol) {
+    const int h = bgr.rows, w = bgr.cols;
+    std::vector<char> uni(static_cast<size_t>(h), 0);
+    for (int y = 0; y < h; ++y) {
+        const uchar* r = bgr.ptr<uchar>(y);
+        const int b0 = r[0], g0 = r[1], r0 = r[2];
+        bool u = true;
+        for (int x = 1; x < w && u; ++x) {
+            const uchar* q = r + 3 * x;
+            u = std::abs(q[0] - b0) <= tol && std::abs(q[1] - g0) <= tol && std::abs(q[2] - r0) <= tol;
+        }
+        uni[static_cast<size_t>(y)] = u;
+    }
+    return uni;
+}
+
+// --det-collapse-bands: each run of at least min_band uniform rows keeps keep rows (half at each end);
+// the rest are dropped. *kept maps each row of *out to its row in bgr; it stays empty (and *out
+// unset) when less than 10 % of the rows would go. *any_band: some run was long enough.
+void collapse_uniform_bands(const cv::Mat& bgr, int min_band, int keep, int tol, cv::Mat* out,
+                            std::vector<int>* kept, bool* any_band) {
+    kept->clear();
+    *any_band = false;
+    const int h = bgr.rows, w = bgr.cols;
+    if (h < 2 || w < 1 || min_band <= keep) return;
+    const std::vector<char> uni = uniform_rows(bgr, tol);
+    std::vector<int> rows;
+    rows.reserve(static_cast<size_t>(h));
+    for (int y = 0; y < h;) {
+        if (!uni[static_cast<size_t>(y)]) {
+            rows.push_back(y++);
+            continue;
+        }
+        int e = y;
+        while (e < h && uni[static_cast<size_t>(e)]) ++e;
+        const int len = e - y;
+        if (len >= min_band) {
+            *any_band = true;
+            const int head = keep / 2, tail = keep - head;
+            for (int k = 0; k < head; ++k) rows.push_back(y + k);
+            for (int k = len - tail; k < len; ++k) rows.push_back(y + k);
+        } else {
+            for (int k = y; k < e; ++k) rows.push_back(k);
+        }
+        y = e;
+    }
+    if (static_cast<double>(rows.size()) > 0.9 * h) return;
+    out->create(static_cast<int>(rows.size()), w, bgr.type());
+    for (size_t i = 0; i < rows.size(); ++i)
+        std::memcpy(out->ptr<uchar>(static_cast<int>(i)), bgr.ptr<uchar>(rows[i]),
+                    static_cast<size_t>(w) * 3);
+    *kept = std::move(rows);
+}
+
+// --screen-landscape with --screen-min-bands: some run of at least min_band uniform rows.
+bool has_uniform_run(const cv::Mat& bgr, int min_band, int tol) {
+    int run = 0;
+    for (char u : uniform_rows(bgr, tol)) {
+        run = u ? run + 1 : 0;
+        if (run >= min_band) return true;
+    }
+    return false;
+}
+
+// --screen-blocks: XY-cut of a screenshot along runs of uniform rows and columns.
+// Row (or column) `at` of m, pixels from..to-1: all within tol of the first. Rows are checked
+// 16 pixels at a time without branches inside a chunk (vectorised).
+bool line_uniform(const cv::Mat& m, bool row, int at, int from, int to, int tol) {
+    if (to <= from) return true;
+    const uchar* p0 = row ? m.ptr<uchar>(at) + 3 * from : m.ptr<uchar>(from) + 3 * at;
+    const int b0 = p0[0], g0 = p0[1], r0 = p0[2];
+    int i = from + 1;
+    if (row) {
+        uchar lo[48], hi[48];
+        for (int k = 0; k < 48; ++k) {
+            const int c = k % 3 == 0 ? b0 : k % 3 == 1 ? g0 : r0;
+            lo[k] = static_cast<uchar>(std::max(0, c - tol));
+            hi[k] = static_cast<uchar>(std::min(255, c + tol));
+        }
+        const uchar* q = p0 + 3;
+        for (; i + 16 <= to; i += 16, q += 48) {
+            int bad = 0;
+            for (int k = 0; k < 48; ++k) bad |= (q[k] < lo[k]) | (q[k] > hi[k]);
+            if (bad) return false;
+        }
+    }
+    const size_t stride = row ? 3 : m.step[0];
+    const uchar* q = p0 + stride * static_cast<size_t>(i - from - 1);
+    for (; i < to; ++i) {
+        q += stride;
+        if (std::abs(q[0] - b0) > tol || std::abs(q[1] - g0) > tol || std::abs(q[2] - r0) > tol)
+            return false;
+    }
+    return true;
+}
+
+// Uniform flag of every column of r (rows r.y..r.y+r.height-1), in one row-major sweep.
+std::vector<char> col_uniform(const cv::Mat& m, const cv::Rect& r, int tol) {
+    std::vector<char> u(static_cast<size_t>(r.width), 1);
+    int left = r.width;
+    const uchar* p0 = m.ptr<uchar>(r.y) + 3 * r.x;
+    for (int y = r.y + 1; y < r.y + r.height && left > 0; ++y) {
+        const uchar* q = m.ptr<uchar>(y) + 3 * r.x;
+        for (int i = 0; i < r.width; ++i) {
+            if (!u[static_cast<size_t>(i)]) continue;
+            const uchar* a = p0 + 3 * i;
+            const uchar* b = q + 3 * i;
+            if (std::abs(b[0] - a[0]) > tol || std::abs(b[1] - a[1]) > tol || std::abs(b[2] - a[2]) > tol) {
+                u[static_cast<size_t>(i)] = 0;
+                --left;
+            }
+        }
+    }
+    return u;
+}
+
+// A thin outline (a card or quoted-post border, 1-6 px) around r with a uniform padding band
+// of another colour inside it: returns the rect inside the outline. Only the middle 60 % of
+// each side is read, so rounded corners do not matter. A picture with a flat edge of its own
+// colour is not a frame: its edge colour continues inwards.
+bool frame_inner(const cv::Mat& m, const cv::Rect& r, int tol, cv::Rect* inner) {
+    if (r.width < 96 || r.height < 96) return false;
+    auto far = [](const uchar* a, const uchar* b) {
+        return std::abs(a[0] - b[0]) > 24 || std::abs(a[1] - b[1]) > 24 || std::abs(a[2] - b[2]) > 24;
+    };
+    int t[4];  // top, bottom, left, right
+    for (int side = 0; side < 4; ++side) {
+        const bool row = side < 2;
+        const int len = row ? r.width : r.height;
+        const int from = (row ? r.x : r.y) + len / 5, to = (row ? r.x : r.y) + len * 4 / 5;
+        auto at = [&](int d) {  // line d pixels in from this side
+            return side == 0 ? r.y + d : side == 1 ? r.y + r.height - 1 - d : side == 2 ? r.x + d : r.x + r.width - 1 - d;
+        };
+        auto px = [&](int d) {
+            return row ? m.ptr<uchar>(at(d)) + 3 * from : m.ptr<uchar>(from) + 3 * at(d);
+        };
+        t[side] = 0;
+        if (!line_uniform(m, row, at(0), from, to, tol)) return false;
+        const uchar* c = px(0);
+        int k = 1;
+        while (k <= 6 && line_uniform(m, row, at(k), from, to, tol) && !far(px(k), c)) ++k;
+        if (k > 6) return false;  // edge colour continues: no thin outline
+        for (int j = k; j < k + 8; ++j)
+            if (!line_uniform(m, row, at(j), from, to, tol) || !far(px(j), c) || far(px(j), px(k))) return false;
+        t[side] = k;
+    }
+    *inner = cv::Rect(r.x + t[2], r.y + t[0], r.width - t[2] - t[3], r.height - t[0] - t[1]);
+    return true;
+}
+
+void xy_cut(const cv::Mat& m, cv::Rect r, int tol, int gap, int depth, bool rows_first,
+            std::vector<cv::Rect>* out) {
+    // trim uniform margins
+    while (r.height > 0 && line_uniform(m, true, r.y, r.x, r.x + r.width, tol)) { ++r.y; --r.height; }
+    while (r.height > 0 && line_uniform(m, true, r.y + r.height - 1, r.x, r.x + r.width, tol)) --r.height;
+    if (r.width < 8 || r.height < 8) return;  // (also: nothing left, no row to read below)
+    std::vector<char> cu = col_uniform(m, r, tol);
+    int c0 = 0, c1 = r.width;
+    while (c0 < c1 && cu[static_cast<size_t>(c0)]) ++c0;
+    while (c1 > c0 && cu[static_cast<size_t>(c1 - 1)]) --c1;
+    r.x += c0;
+    r.width = c1 - c0;
+    if (r.width < 8) return;
+    cv::Rect in;
+    if (depth > 0 && frame_inner(m, r, tol, &in)) {
+        // Inside an outline: trim the padding, ignoring the M pixels at both ends of each line
+        // (rounded corners), then cut the content as usual.
+        const int M = std::min(48, std::min(in.width, in.height) / 4);
+        while (in.height > 2 * M + 8 && line_uniform(m, true, in.y, in.x + M, in.x + in.width - M, tol)) { ++in.y; --in.height; }
+        while (in.height > 2 * M + 8 && line_uniform(m, true, in.y + in.height - 1, in.x + M, in.x + in.width - M, tol)) --in.height;
+        const std::vector<char> ci = col_uniform(m, cv::Rect(in.x, in.y + M, in.width, in.height - 2 * M), tol);
+        int a = 0, b = in.width;
+        while (b - a > 2 * M + 8 && ci[static_cast<size_t>(a)]) ++a;
+        while (b - a > 2 * M + 8 && ci[static_cast<size_t>(b - 1)]) --b;
+        in.x += a;
+        in.width = b - a;
+        xy_cut(m, in, tol, gap, depth - 1, rows_first, out);
+        return;
+    }
+    if (depth > 0) {
+        for (int pass = 0; pass < 2; ++pass) {
+            const bool rows = (pass == 0) == rows_first;
+            const int n = rows ? r.height : r.width;
+            std::vector<std::pair<int, int>> segs;
+            int start = 0, run = 0;
+            for (int i = 0; i < n; ++i) {
+                const bool u = rows ? line_uniform(m, true, r.y + i, r.x, r.x + r.width, tol)
+                                    : cu[static_cast<size_t>(c0 + i)] != 0;
+                if (u) {
+                    ++run;
+                } else {
+                    if (run >= gap && i - run > start) {
+                        segs.push_back({start, i - run});
+                        start = i;
+                    }
+                    run = 0;
+                }
+            }
+            if (segs.empty()) continue;
+            segs.push_back({start, n});
+            for (const auto& s : segs) {
+                cv::Rect sub = rows ? cv::Rect(r.x, r.y + s.first, r.width, s.second - s.first)
+                                    : cv::Rect(r.x + s.first, r.y, s.second - s.first, r.height);
+                xy_cut(m, sub, tol, gap, depth - 1, !rows, out);
+            }
+            return;
+        }
+    }
+    out->push_back(r);
+}
+
+// --screen-blocks: is block r (uniform margins already trimmed) a picture? Its most common
+// colour (4-bit quantised, sampled) differs from the page colour just outside it (a framed
+// picture, a chat thumbnail), or more than 45 % of its samples are far from that colour (a
+// photo). A text paragraph on the page background is neither.
+bool picture_block(const cv::Mat& m, const cv::Rect& r) {
+    const int step = std::max(2, std::min(r.width, r.height) / 64);
+    std::vector<int> hist(4096, 0);
+    std::vector<cv::Vec3b> px;
+    for (int y = r.y; y < r.y + r.height; y += step)
+        for (int x = r.x; x < r.x + r.width; x += step) {
+            const cv::Vec3b v = m.at<cv::Vec3b>(y, x);
+            px.push_back(v);
+            ++hist[(v[0] >> 4) << 8 | (v[1] >> 4) << 4 | (v[2] >> 4)];
+        }
+    if (px.empty()) return false;
+    const int mode = static_cast<int>(std::max_element(hist.begin(), hist.end()) - hist.begin());
+    const cv::Vec3b mc(static_cast<uchar>(((mode >> 8) << 4) + 8), static_cast<uchar>((((mode >> 4) & 15) << 4) + 8),
+                       static_cast<uchar>(((mode & 15) << 4) + 8));
+    auto far = [](const cv::Vec3b& a, const cv::Vec3b& b) {
+        return std::abs(a[0] - b[0]) > 24 || std::abs(a[1] - b[1]) > 24 || std::abs(a[2] - b[2]) > 24;
+    };
+    const int cy = r.y + r.height / 2, cx = r.x + r.width / 2;
+    cv::Vec3b out;
+    if (r.x > 0) out = m.at<cv::Vec3b>(cy, r.x - 1);
+    else if (r.y > 0) out = m.at<cv::Vec3b>(r.y - 1, cx);
+    else if (r.x + r.width < m.cols) out = m.at<cv::Vec3b>(cy, r.x + r.width);
+    else if (r.y + r.height < m.rows) out = m.at<cv::Vec3b>(r.y + r.height, cx);
+    else return false;
+    if (far(mc, out)) return true;
+    size_t ink = 0;
+    for (const cv::Vec3b& v : px) ink += far(v, mc) ? 1 : 0;
+    return static_cast<double>(ink) >= 0.45 * static_cast<double>(px.size());
+}
+
+// Maps box points from the collapsed page back to the original rows (collapse_map.h).
+void uncollapse_boxes(const std::vector<int>& kept, int keep, std::vector<DetBox>* boxes) {
+    if (kept.size() < 2) return;
+    for (DetBox& b : *boxes) {
+        float cy = 0.f;
+        for (const cv::Point2f& p : b.pts) cy += 0.25f * p.y;
+        for (cv::Point2f& p : b.pts) p.y = uncollapse_y(kept, keep, p.y, cy);
+        for (cv::Point2f& p : b.poly) p.y = uncollapse_y(kept, keep, p.y, cy);
+    }
+}
 
 // PaddleOCR get_rotate_crop_image: perspective crop, rotate 90 CCW when the
 // crop is at least 1.5x taller than wide.
@@ -823,6 +1163,35 @@ bool line_passes_filters(const Options& o, const std::string& text, float confid
     return true;
 }
 
+// Kana evidence of a line cut to the classifier's window (--cls-window). The middle of a
+// long Japanese line is often mostly kanji, and the classifier then calls it Han; the page
+// was not recognised as Japanese and its lines went to a reader without kana. Such lines
+// are classified a second time as a whole. `*kana_p` is the kana probability of that view
+// when kana is its first class, else 0.
+bool whole_line_kana(const ScriptClassifier& cls, const cv::Mat& crop,
+                     const ScriptPrediction& pred, ncnn::UnlockedPoolAllocator* blob_alloc,
+                     ncnn::UnlockedPoolAllocator* ws_alloc, float* kana_p, std::string* err) {
+    *kana_p = 0.f;
+    const std::vector<std::string>& c = cls.classes();
+    auto name = [&](int k) {
+        return k >= 0 && k < static_cast<int>(c.size()) ? c[k] : std::string();
+    };
+    const std::string top = name(pred.top1);
+    if ((top != "han" && top != "kana") || !cls.is_windowed(crop)) return true;
+    ncnn::Mat in;
+    ScriptPrediction whole;
+    if (!cls.prepare(crop, &in, err, true) ||
+        !cls.classify_prepared(in, &whole, blob_alloc, ws_alloc, err))
+        return false;
+    if (name(whole.top1) == "kana") *kana_p = whole.p1;
+    return true;
+}
+
+// Kana probability of a line for the Japanese-page decision (0 when neither view says kana).
+float kana_evidence(const ScriptPrediction& p, int kana_idx, float whole_line) {
+    return std::max(p.top1 == kana_idx ? p.p1 : 0.f, whole_line);
+}
+
 // A page-level script decision (new-script page, Japanese page, fast-path
 // guard) needs both a minimum number of lines and, when share > 0, that many
 // lines as a share of the page's line count.  A third of a tiny page still
@@ -951,7 +1320,11 @@ void apply_int8_model_dirs(Options* o) {
     o->det_photo_dir = int8_model_dir(*o, o->det_photo_dir);
     o->rec_dir = int8_model_dir(*o, o->rec_dir);
     for (auto& kv : o->script_rec_dirs) kv.second = int8_model_dir(*o, kv.second);
+    for (auto& kv : o->lang_rec_dirs) kv.second = int8_model_dir(*o, kv.second);
+    for (auto& kv : o->flat_rec_dirs) kv.second = int8_model_dir(*o, kv.second);
     o->rec_ckb_dir = int8_model_dir(*o, o->rec_ckb_dir);
+    o->rec_arabic_ext_dir = int8_model_dir(*o, o->rec_arabic_ext_dir);
+    o->rec_arabic_numbers_dir = int8_model_dir(*o, o->rec_arabic_numbers_dir);
     o->script_cls_dir = int8_model_dir(*o, o->script_cls_dir);
     o->script_cls_new_dir = int8_model_dir(*o, o->script_cls_new_dir);
     o->tta_orient_dir = int8_model_dir(*o, o->tta_orient_dir);
@@ -962,6 +1335,8 @@ void apply_int8_model_dirs(Options* o) {
 }  // namespace
 
 struct Engine::Impl {
+    PerfHint perf_hint;  // Options::perf_hint session (perf_hint.h)
+    bool perf_hint_warned = false;
     Options opts;
     Detector det;
     Detector det_photo;                  // --det-photo (non-screenshot images)
@@ -972,6 +1347,7 @@ struct Engine::Impl {
     ArLexicon ar_lex;   // --ar-space-lex
     ArLexicon ckb_lex;  // --ckb-space-lex
     ArLexicon ckb_route_lex;  // --ckb-route-lex
+    LangRoute lang_route;     // --lang-route
     std::vector<std::string> init_missing;  // optional files init() could not load
     OrientClassifier orient;
     bool has_orient = false;
@@ -1088,11 +1464,98 @@ struct Engine::Impl {
         return ok;
     }
 
+    // The page is Uyghur, Urdu, Pashto or Sindhi by its letters, or (--lang-route)
+    // Persian, Urdu or Uyghur by its words, rather than Sorani.
+    // The Sorani rules alone take Persian for Kurdish (shared words and letters).
+    bool not_kurdish(const std::vector<std::string>& texts) const {
+        if (other_arabic_script_page(texts)) return true;
+        if (opts.lang_route_dir.empty()) return false;
+        const int lang = lang_route.pick(texts, {"ckb", "pes", "urd", "uig", "azb", "pus", "snd", "pnb"}, 2, 0.08);
+        return lang >= 0 && lang_route.name(lang) != "ckb";
+    }
+
+    // --rec-arabic-ext: 2 = the page is Persian, Urdu, Punjabi, Uyghur, Pashto or Sindhi by its words
+    // (--lang-route) or letters: read it with that reader. 1 = unknown, but the Arabic reader is
+    // unsure of it (it cannot read Nastaliq): try some lines. 0 = leave the page.
+    int arabic_ext_page(const std::vector<std::string>& texts, std::vector<float> confs) const {
+        if (other_arabic_script_page(texts)) return 2;
+        if (!opts.lang_route_dir.empty()) {
+            const int lang = lang_route.pick(
+                texts, {"ckb", "pes", "urd", "uig", "azb", "pus", "snd", "pnb"}, 2, 0.08);
+            if (lang >= 0) {
+                const std::string& n = lang_route.name(lang);
+                return n == "pes" || n == "urd" || n == "uig" || n == "pus" || n == "snd" || n == "pnb" ? 2 : 0;
+            }
+        }
+        return unsure(std::move(confs)) ? 1 : 0;
+    }
+    bool unsure(std::vector<float> confs) const {
+        if (confs.empty()) return false;
+        const auto mid = confs.begin() + static_cast<long>(confs.size() / 2);
+        std::nth_element(confs.begin(), mid, confs.end());
+        return *mid < opts.arabic_ext_below;
+    }
+    // The three longest lines, to be tried first.
+    static std::vector<size_t> longest_lines(const std::vector<std::string>& texts) {
+        std::vector<size_t> order(texts.size());
+        for (size_t k = 0; k < order.size(); ++k) order[k] = k;
+        std::stable_sort(order.begin(), order.end(),
+                         [&](size_t a, size_t b) { return texts[a].size() > texts[b].size(); });
+        if (order.size() > 3) order.resize(3);
+        return order;
+    }
+    // The tried lines (confidence before, after) decide for the page. A page taken for Kurdish is
+    // about as sure in either reader: there the letters of the new reading decide.
+    bool arabic_ext_wins(const std::vector<std::pair<float, float>>& c, bool kurdish,
+                         const std::vector<std::string>& texts) const {
+        double d = 0.0, now = 0.0;
+        for (const auto& p : c) {
+            d += p.second - p.first;
+            now += p.second;
+        }
+        if (std::getenv("QUESEL_OCR_DEBUG_ROUTE"))
+            for (const auto& p : c) std::fprintf(stderr, "arabic-ext try %.3f -> %.3f\n", p.first, p.second);
+        if (kurdish && !other_arabic_script_page(texts)) return false;
+        // Real text of these languages reads at 0.85 and more; Latin handwriting and noise that went
+        // to the Arabic reader by mistake at 0.3-0.6.
+        if (!kurdish && now < opts.arabic_ext_min * static_cast<double>(c.size())) return false;
+        return !c.empty() && d > (kurdish ? -0.10 : opts.arabic_ext_margin) * static_cast<double>(c.size());
+    }
+
+    // --ckb-route-lex compares the Sorani and the Arabic word table only, so text in another
+    // language can look Kurdish. The Arabic reader reads Sorani's own letters in every longer
+    // Kurdish text: without any, more than 30 words are not Kurdish.
+    static bool lex_rule_applies(const std::vector<std::string>& texts, int sorani_lines) {
+        if (sorani_lines > 0) return true;
+        int words = 0;
+        for (const std::string& t : texts) {
+            int run = 0;
+            for (size_t i = 0; i < t.size();) {
+                run = is_arabic_letter_cp(next_cp(t, &i)) ? run + 1 : 0;
+                words += run == 2 ? 1 : 0;
+            }
+        }
+        return words <= 30;
+    }
+
+    // Script readers of the current page: script_rec_dirs with --flat-rec applied.
+    std::map<std::string, std::string> page_recs;
+
+    // --lang-route: index of the page's language, or -1.
+    int page_language(const std::vector<std::string>& texts, ImageResult* res) const {
+        std::vector<std::string> enabled;
+        for (const auto& kv : opts.lang_rec_dirs) enabled.push_back(kv.first);
+        const int lang =
+            lang_route.pick(texts, enabled, opts.lang_min_words, opts.lang_min_share);
+        if (lang >= 0) res->page_language = lang_route.name(lang);
+        return lang;
+    }
+
     // The configured directory of a script, without the missing-model
     // fallback (used to know which optional model an image wanted).
     const std::string& raw_reader_dir_for(const std::string& script) const {
-        auto it = opts.script_rec_dirs.find(script);
-        if (it != opts.script_rec_dirs.end() && !it->second.empty()) return it->second;
+        auto it = page_recs.find(script);
+        if (it != page_recs.end() && !it->second.empty()) return it->second;
         return opts.rec_dir;
     }
 
@@ -1152,6 +1615,13 @@ struct Engine::Impl {
         } else {
             opts.ckb_route_lex_dir.clear();
         }
+        if (!o.lang_route_dir.empty()) {
+            std::string lerr;
+            if (!lang_route.load(o.lang_route_dir, &lerr)) {
+                init_missing.push_back(o.lang_route_dir);
+                opts.lang_route_dir.clear();
+            }
+        }
         // A new init() retries every optional model (the app may have
         // downloaded it while the previous Engine was running).
         optional_ok.clear();
@@ -1159,6 +1629,10 @@ struct Engine::Impl {
         preflight_optional_dir(o.script_cls_new_dir);
         preflight_optional_dir(o.tta_orient_dir);
         preflight_optional_dir(o.rec_ckb_dir);
+        preflight_optional_dir(o.rec_arabic_ext_dir);
+        preflight_optional_dir(o.rec_arabic_numbers_dir);
+        for (const auto& kv : o.lang_rec_dirs) preflight_optional_dir(kv.second);
+        for (const auto& kv : o.flat_rec_dirs) preflight_optional_dir(kv.second);
         preflight_optional_dir(o.cascade_rec_dir);
         preflight_optional_dir(o.cascade_rec2_dir);
         for (const auto& kv : o.script_rec_dirs) preflight_optional_dir(kv.second);
@@ -1176,7 +1650,7 @@ struct Engine::Impl {
         // 0 = all cores; 2 = big cores only (phone tuning knob).
         ncnn::set_cpu_powersave(o.big_cores ? 2 : 0);
         // OpenCV's own thread pool spins next to ncnn's OpenMP team and the recogniser workers
-        // (measured on the SD845: detector 131 ms alone vs 290-360 ms in the engine); keep OpenCV
+        // (measured on the Snapdragon 845: detector 131 ms alone vs 290-360 ms in the engine); keep OpenCV
         // single-threaded, the engine parallelises itself.
         cv::setNumThreads(1);
         std::string err;
@@ -1224,6 +1698,8 @@ struct Engine::Impl {
             if (!cls.init(o.script_cls_dir, fp16_for(o.script_cls_dir), false, &err, o.omp_blocktime)) {
                 return "script classifier: " + err;
             }
+            cls.set_window_aspect(o.cls_window_aspect);
+            cls_new.set_window_aspect(o.cls_window_aspect);
             has_cls_new = !o.script_cls_new_dir.empty() &&
                           !optional_missing(o.script_cls_new_dir);
             if (has_cls_new &&
@@ -1267,6 +1743,35 @@ struct Engine::Impl {
                 res.missing_models.push_back(dir);
         };
         for (const std::string& d : init_missing) add_missing(d);
+        // A page reader (--flat-rec) that is not installed is wanted only by pages in its script.
+        auto note_flat_missing = [&](const std::vector<std::pair<std::string, std::string>>& ms) {
+            for (const auto& m : ms)
+                for (const TextLine& l : res.lines)
+                    if (dominant_script(l.text) == m.first) {
+                        add_missing(m.second);
+                        break;
+                    }
+        };
+        // The Arabic reader mixes the letter and digit codes of Arabic, Persian and Uyghur
+        // (ar_spelling.h).
+        auto fix_ar_spelling = [&]() {
+            std::vector<std::string> texts;
+            for (const TextLine& l : res.lines) texts.push_back(l.text);
+            // Kurdish pages use both kafs and both digit series: those stay as read.
+            const bool ug = uyghur_page(texts), ku = !ug && (res.ckb_triggered == 1 || sorani_letters_page(texts));
+            const bool fa = !ug && !ku && persian_letters_page(texts);
+            std::string (*fix)(const std::string&) = ug ? uyghur_spelling : ku ? sorani_spelling : fa ? persian_spelling : nullptr;
+            const uint32_t zero = opts.ascii_digits || stray_arabic_page(texts) ? '0' : ku ? 0 : fa ? 0x6F0 : 0x660;
+            if (!fix && !zero) return;
+            auto apply = [&](std::string* s) {
+                if (fix) *s = fix(*s);
+                if (zero) *s = eastern_digits(*s, zero);
+            };
+            for (TextLine& l : res.lines) {
+                apply(&l.text);
+                for (Word& w : l.words) apply(&w.text);
+            }
+        };
         // Optional reader dirs load at most once per Engine; on failure the
         // caller behaves as if the option were not set and the image records
         // the directory it wanted.
@@ -1277,6 +1782,15 @@ struct Engine::Impl {
             return false;
         };
 
+        page_recs = opts.script_rec_dirs;
+        std::vector<std::pair<std::string, std::string>> flat_missing;
+        if (!opts.flat_rec_dirs.empty() && flat_share(bgr) >= opts.flat_rec_share) {
+            for (const auto& kv : opts.flat_rec_dirs) {
+                if (!optional_missing(kv.second)) page_recs[kv.first] = kv.second;
+                else flat_missing.push_back(kv);
+            }
+        }
+
         ncnn::Mat input;
         int pw = 0, ph = 0;
         std::string err;
@@ -1285,7 +1799,11 @@ struct Engine::Impl {
         Detector* dp = &det;
         const int mx = std::max(bgr.cols, bgr.rows), mn = std::min(bgr.cols, bgr.rows);
         const double aspect = mn > 0 ? static_cast<double>(mx) / mn : 1.0;
-        if (has_det_photo) {
+        const bool flat = opts.det_photo_max_flat > 0.0 && aspect < opts.det_max_aspect &&
+                          flat_share(bgr) >= opts.det_photo_max_flat;
+        if (flat) {
+            // a scan: dense print, the base detector at full scale reads it better
+        } else if (has_det_photo) {
             if (aspect < opts.det_max_aspect) dp = &det_photo;
         } else if (!opts.det_photo_dir.empty() && aspect < opts.det_max_aspect) {
             // The photo detector was configured but could not be loaded: this
@@ -1294,7 +1812,37 @@ struct Engine::Impl {
         }
         Detector& det = *dp;
         auto t1 = Clock::now();
-        if (!det.prepare(bgr, &input, &pw, &ph, &err)) return err;
+        // --det-collapse-bands: detect on the page with its tall uniform bands cut short.
+        std::vector<int> kept_rows;
+        cv::Mat collapsed;
+        bool any_band = false;
+        if (opts.det_collapse_bands > 0 && bgr.rows > bgr.cols && aspect >= opts.det_max_aspect)
+            collapse_uniform_bands(bgr, opts.det_collapse_bands, opts.det_collapse_keep,
+                                   opts.det_collapse_tol, &collapsed, &kept_rows, &any_band);
+        // --screen-landscape: landscape pages are not cut; a band of uniform rows or columns
+        // (pillarboxed video, status bar) marks them as screenshots.
+        if (opts.det_screen_landscape && opts.det_screen_min_needs_bands && opts.det_collapse_bands > 0 &&
+            bgr.cols > bgr.rows && aspect >= opts.det_max_aspect) {
+            any_band = has_uniform_run(bgr, opts.det_collapse_bands, opts.det_collapse_tol);
+            if (!any_band) {
+                cv::Mat t;
+                cv::transpose(bgr, t);
+                any_band = has_uniform_run(t, opts.det_collapse_bands, opts.det_collapse_tol);
+            }
+        }
+        const cv::Mat& det_img = kept_rows.empty() ? bgr : collapsed;
+        // The collapsed page is detected at the original page's scale: only time changes.
+        // --screen-min-bands 1: the minimum detector width applies only to pages with a uniform
+        // band of --det-collapse-bands rows (screenshots; camera photos have none).
+        const bool min_short_ok = !opts.det_screen_min_needs_bands || any_band;
+        const bool photo_first =
+            opts.det_photo_first > 0.0 && opts.det_photo_first < 1.0 && aspect < opts.det_max_aspect && !flat;
+        const double photo_r = photo_first ? det.policy_ratio(bgr) : 0.0;
+        if (photo_first ? !det.prepare_scaled(bgr, photo_r * opts.det_photo_first, &input, &pw, &ph, &err)
+            : kept_rows.empty()
+                ? !det.prepare(bgr, &input, &pw, &ph, &err, min_short_ok)
+                : !det.prepare_scaled(det_img, det.policy_ratio(bgr), &input, &pw, &ph, &err))
+            return err;
         auto t2 = Clock::now();
         res.stages.det_pre_ms = elapsed_ms(t1, t2);
 
@@ -1304,7 +1852,83 @@ struct Engine::Impl {
         res.stages.det_infer_ms = elapsed_ms(t2, t3);
 
         std::vector<DetBox> boxes;
-        if (!det.postprocess(pred, bgr.cols, bgr.rows, &boxes, &err)) return err;
+        if (!det.postprocess(pred, det_img.cols, det_img.rows, &boxes, &err)) return err;
+        if (photo_first) {
+            size_t small = 0;
+            for (const DetBox& b : boxes) {
+                const auto side = [&](int p, int q) {
+                    return std::hypot(b.pts[p].x - b.pts[q].x, b.pts[p].y - b.pts[q].y);
+                };
+                small += std::min(side(0, 1), side(1, 2)) * photo_r * opts.det_photo_first <
+                         opts.det_photo_small_px;
+            }
+            if (std::getenv("QUESEL_OCR_DEBUG_PHOTO"))
+                std::fprintf(stderr, "photo boxes=%zu small=%zu\n", boxes.size(), small);
+            if (small >= 2 && 4 * small >= boxes.size()) {
+                boxes.clear();
+                if (!det.prepare(bgr, &input, &pw, &ph, &err, min_short_ok) ||
+                    !det.infer(input, &pred, &err) ||
+                    !det.postprocess(pred, bgr.cols, bgr.rows, &boxes, &err))
+                    return err;
+            }
+        }
+        if (!kept_rows.empty()) uncollapse_boxes(kept_rows, opts.det_collapse_keep, &boxes);
+        // --screen-blocks: picture blocks the page pass saw too small are detected again alone.
+        if (opts.det_screen_blocks > 0 && aspect >= opts.det_max_aspect && any_band) {
+            const double page_r = det.policy_ratio(bgr, min_short_ok);
+            std::vector<cv::Rect> blocks;
+            // Full resolution: a cut on every second pixel moved block edges onto the picture
+            // (its outside-colour test then failed) and lost faint rows.
+            xy_cut(bgr, cv::Rect(0, 0, bgr.cols, bgr.rows), opts.det_collapse_tol, 16, 6, true, &blocks);
+            struct Cand { cv::Rect r; double ratio; double gain; };
+            std::vector<Cand> cands;
+            const double page_area = static_cast<double>(bgr.cols) * bgr.rows;
+            const double budget = 1000.0 * opts.det_screen_blocks;
+            for (const cv::Rect& r : blocks) {
+                if (r.width < 96 || r.height < 96 || r.area() > 0.9 * page_area) continue;
+                if (!picture_block(bgr, r)) continue;
+                double rb = std::min(opts.det_block_max_ratio, det.policy_ratio(bgr(r), false));
+                const double px = static_cast<double>(r.area()) * rb * rb;
+                if (px > budget) rb *= std::sqrt(budget / px);
+                if (rb < opts.det_block_gain * page_r) continue;
+                cands.push_back({r, rb, static_cast<double>(r.area()) * (rb - page_r)});
+            }
+            std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.gain > b.gain; });
+            if (cands.size() > 2) cands.resize(2);
+            for (const Cand& c : cands) {
+                cv::Mat crop = bgr(c.r).clone();
+                ncnn::Mat bin, bpred;
+                int bw = 0, bh = 0;
+                std::vector<DetBox> bb;
+                const cv::Rect in(c.r.x - 2, c.r.y - 2, c.r.width + 4, c.r.height + 4);
+                auto inside = [&](const DetBox& b) {
+                    cv::Point2f ctr(0.f, 0.f);
+                    for (const cv::Point2f& q : b.pts) ctr += q * 0.25f;
+                    return in.contains(cv::Point(static_cast<int>(ctr.x), static_cast<int>(ctr.y)));
+                };
+                auto detect = [&](Detector& d) {
+                    bb.clear();
+                    return d.prepare_scaled(crop, c.ratio, &bin, &bw, &bh, &err) && d.infer(bin, &bpred, &err) &&
+                           d.postprocess(bpred, crop.cols, crop.rows, &bb, &err);
+                };
+                const bool photo_block = opts.det_block_photo && has_det_photo;
+                if (!detect(photo_block ? det_photo : det)) return err;
+                // The photo detector joins tightly set lines (cards of capitals): when it finds fewer
+                // lines than the page pass did, the base detector reads the block.
+                if (photo_block && bb.size() < static_cast<size_t>(std::count_if(boxes.begin(), boxes.end(), inside)) &&
+                    !detect(det))
+                    return err;
+                boxes.erase(std::remove_if(boxes.begin(), boxes.end(), inside), boxes.end());
+                const cv::Point2f off(static_cast<float>(c.r.x), static_cast<float>(c.r.y));
+                const int gbase = 1 << 20;  // keep contour ids apart from the page pass's
+                for (DetBox& b : bb) {
+                    if (b.group >= 0) b.group += gbase * static_cast<int>(1 + (&c - cands.data()));
+                    for (cv::Point2f& q : b.pts) q += off;
+                    for (cv::Point2f& q : b.poly) q += off;
+                    boxes.push_back(std::move(b));
+                }
+            }
+        }
         auto t4 = Clock::now();
         res.stages.det_post_ms = elapsed_ms(t3, t4);
 
@@ -1486,6 +2110,7 @@ struct Engine::Impl {
             std::vector<char> cascade_used(boxes.size(), 0), tta_reread_all(boxes.size(), 0);
             std::vector<ScriptPrediction> preds(boxes.size());
             std::vector<ScriptPrediction> p3(has_cls_new ? boxes.size() : 0);
+            std::vector<float> kana_whole(boxes.size(), 0.f);  // see whole_line_kana
             std::vector<std::string> classes;
             std::vector<int> new_map;
             int primary_classes = 0;
@@ -1587,6 +2212,11 @@ struct Engine::Impl {
                                             return false;
                                         }
                                     }
+                                }
+                                if (!whole_line_kana(cls, crops[idx], preds[idx], &blob_alloc,
+                                                     &ws_alloc, &kana_whole[idx], &e)) {
+                                    *terr = "script classifier: " + e;
+                                    return false;
                                 }
                                 if (num_classes > primary_classes &&
                                     static_cast<int>(preds[idx].probs.size()) ==
@@ -1718,9 +2348,18 @@ struct Engine::Impl {
                 const auto post0 = Clock::now();
                 // New scripts: page-level evidence over the new-script classifier.
                 if (has_cls_new) {
+                    // --new-script-base-veto: a line the base reader reads confidently is
+                    // not new-script evidence and keeps its old class.
+                    auto base_vetoes = [&](size_t i) {
+                        if (opts.new_script_base_veto <= 0.0) return false;
+                        const RecOutcome& b = base_by_box[i];
+                        return b.ok && !text_is_blank(b.text) &&
+                               static_cast<double>(b.confidence) >= opts.new_script_base_veto;
+                    };
                     std::map<int, int> n_conf;
                     for (size_t i : jobs) {
                         const int t = p3[i].top1;
+                        if (base_vetoes(i)) continue;
                         if (t >= 0 && t < static_cast<int>(new_map.size()) && new_map[t] >= 0 &&
                             static_cast<double>(p3[i].p1) >=
                                 std::max(opts.cls_new_thresh, opts.cls_new_page_thresh))
@@ -1742,6 +2381,7 @@ struct Engine::Impl {
                         if (t < 0 || t >= static_cast<int>(new_map.size()) || new_map[t] < 0)
                             continue;
                         if (!(static_cast<double>(p3[i].p1) >= opts.cls_new_thresh)) continue;
+                        if (base_vetoes(i)) continue;
                         const int c = new_map[t];
                         const int n = n_conf[c];
                         if (!page_evidence_sufficient(n, static_cast<int>(jobs.size()), 2,
@@ -1813,8 +2453,8 @@ struct Engine::Impl {
                 // Japanese page detection.
                 if (kana_idx >= 0) {
                     for (size_t i : jobs) {
-                        const ScriptPrediction& p = final_preds[i];
-                        if (p.top1 == kana_idx && p.p1 >= opts.cls_kana_page_thresh)
+                        if (kana_evidence(final_preds[i], kana_idx, kana_whole[i]) >=
+                            opts.cls_kana_page_thresh)
                             ++kana_conf_count;
                     }
                     japanese_page = page_evidence_sufficient(
@@ -1872,14 +2512,13 @@ struct Engine::Impl {
             if (has_cls) {
                 // Kana confirmation of a Japanese page.
                 if (japanese_page) {
-                    auto kit = opts.script_rec_dirs.find("kana");
-                    if (kit != opts.script_rec_dirs.end() && !kit->second.empty() &&
+                    auto kit = page_recs.find("kana");
+                    if (kit != page_recs.end() && !kit->second.empty() &&
                         ensure_opt(kit->second)) {
                         std::vector<std::pair<float, size_t>> kl;
                         for (size_t i : jobs) {
-                            const ScriptPrediction& p = final_preds[i];
-                            if (p.top1 == kana_idx && p.p1 >= opts.cls_kana_page_thresh)
-                                kl.push_back({p.p1, i});
+                            const float k = kana_evidence(final_preds[i], kana_idx, kana_whole[i]);
+                            if (k >= opts.cls_kana_page_thresh) kl.push_back({k, i});
                         }
                         std::sort(kl.begin(), kl.end(),
                                   [](const auto& a, const auto& b) {
@@ -1949,6 +2588,10 @@ struct Engine::Impl {
                 }
             }
             int prior_idx = -1;
+            // --page-prior-strong: classes with less than half of the
+            // dominant script's lines; a line of one of them also gets S's reader.
+            bool prior_strong = false;
+            std::vector<char> prior_rare(static_cast<size_t>(std::max(0, num_classes)), 0);
             if (has_cls) {
                 // Page-level script prior (see --page-prior): confident long lines
                 // dominated by a non-base script give that reader as an extra candidate.
@@ -2015,7 +2658,40 @@ struct Engine::Impl {
                                                  static_cast<double>(total),
                                              base_reads_s ? 1 : 0);
                             }
-                            if (!base_reads_s) prior_idx = best;
+                            // Enough such lines are S whatever the base reader made of them:
+                            // it reads Cyrillic as Latin look-alikes with confidence > 0.9.
+                            // The classifier takes outlined Latin letters for Thai or Cyrillic:
+                            // the script's own reader has to agree.
+                            bool strong = opts.page_prior_strong > 0 &&
+                                          bestn >= opts.page_prior_strong;
+                            bool prior = !base_reads_s || strong;
+                            if (prior && opts.page_prior_strong > 0) {
+                                const std::string pdir = reader_dir_for(classes[best]);
+                                const std::vector<cv::Mat> pc =
+                                    prior_probe_crops(jobs, crops, final_preds, best);
+                                std::vector<RecOutcome> pout(pc.size());
+                                std::atomic<bool> pfail{!ensure_opt(pdir)};
+                                for (size_t k = 0; k < pc.size() && !pfail; ++k) {
+                                    std::string pe;
+                                    if (!sched->submit_reader(
+                                            pdir, reader_threads(pdir), pc[k],
+                                            [&, k](const RecOutcome& oc, const std::string&, bool ok) {
+                                                if (ok) pout[k] = oc;
+                                                else pfail = true;
+                                            },
+                                            &pe))
+                                        pfail = true;
+                                }
+                                sched->wait_idle();
+                                prior = !pfail && prior_probe_confirms(pout, classes[best]);
+                                strong = strong && prior;
+                            }
+                            if (prior) prior_idx = best;
+                            if (strong) {
+                                prior_strong = true;
+                                for (int c = 0; c < num_classes; ++c)
+                                    prior_rare[static_cast<size_t>(c)] = 2 * cnt[c] < bestn;
+                            }
                         }
                     }
                 }
@@ -2105,8 +2781,8 @@ struct Engine::Impl {
             };
             auto reader_dir_for_class = [&](int idx) -> const std::string& {
                 if (idx >= 0 && idx < num_classes && classes[idx] == "other_symbol" &&
-                    opts.script_rec_dirs.find("other_symbol") ==
-                        opts.script_rec_dirs.end()) {
+                    page_recs.find("other_symbol") ==
+                        page_recs.end()) {
                     const std::string& cyr = reader_dir_for("cyrillic");
                     if (cyr != opts.rec_dir) return cyr;
                 }
@@ -2115,8 +2791,8 @@ struct Engine::Impl {
             // Configured directory of a class before the missing-reader fallback.
             auto raw_reader_dir_for_class = [&](int idx) -> const std::string& {
                 if (idx >= 0 && idx < num_classes && classes[idx] == "other_symbol" &&
-                    opts.script_rec_dirs.find("other_symbol") ==
-                        opts.script_rec_dirs.end()) {
+                    page_recs.find("other_symbol") ==
+                        page_recs.end()) {
                     const std::string& cyr = raw_reader_dir_for("cyrillic");
                     if (cyr != opts.rec_dir) return cyr;
                 }
@@ -2124,15 +2800,15 @@ struct Engine::Impl {
             };
             std::map<std::string, std::string> dir_class;
             if (opts.route_by_text) {
-                for (const auto& kv : opts.script_rec_dirs) {
+                for (const auto& kv : page_recs) {
                     if (!kv.second.empty()) dir_class.emplace(kv.second, kv.first);
                 }
             }
             std::string latin_dir, cjk_dir;
             if (!opts.cascade_rec_dir.empty() || !opts.cascade_rec2_dir.empty()) {
                 auto routed_dir_of = [&](const char* script) -> std::string {
-                    auto it = opts.script_rec_dirs.find(script);
-                    return it == opts.script_rec_dirs.end() ? std::string() : it->second;
+                    auto it = page_recs.find(script);
+                    return it == page_recs.end() ? std::string() : it->second;
                 };
                 latin_dir = routed_dir_of("latin");
                 cjk_dir = routed_dir_of("han_kana");
@@ -2231,16 +2907,16 @@ struct Engine::Impl {
                             if (!own) {
                                 const std::string cls = dominant_script(st.by_box.text);
                                 if (!cls.empty()) {
-                                    auto it = opts.script_rec_dirs.find(cls);
+                                    auto it = page_recs.find(cls);
                                     if (cls == "han_kana") {
                                         for (const char* alt : {"han_kana", "kana", "han"}) {
-                                            it = opts.script_rec_dirs.find(alt);
-                                            if (it != opts.script_rec_dirs.end() &&
+                                            it = page_recs.find(alt);
+                                            if (it != page_recs.end() &&
                                                 !it->second.empty())
                                                 break;
                                         }
                                     }
-                                    if (it != opts.script_rec_dirs.end() &&
+                                    if (it != page_recs.end() &&
                                         !it->second.empty() && it->second != st.reader_dir)
                                         target = it->second;
                                 }
@@ -2481,7 +3157,8 @@ struct Engine::Impl {
                 {
                     std::lock_guard<std::mutex> g(ls[i]->m);
                     LineState& st = *ls[i];
-                    if (reread_gate_signal(opts, st.by_box, opts.tta_gate) <
+                    // Not for Tesseract readings: it is about as sure of a line turned upside down.
+                    if (!st.by_box.tesseract && reread_gate_signal(opts, st.by_box, opts.tta_gate) <
                         opts.tta_threshold()) {
                         const RereadSkip why =
                             reread_skip_reason(opts, crops[i], st.by_box, boxes[i].score);
@@ -2795,7 +3472,17 @@ struct Engine::Impl {
                             route_kept = true;
                         }
                     }
-                    if (!route_kept) {
+                    // --kana-top1-evidence: a weak kana top-1 on a page without kana
+                    // evidence is read by its top-2 script's reader only.
+                    const bool weak_kana =
+                        !route_kept && opts.kana_top1_evidence && kana_idx >= 0 &&
+                        !japanese_page && effective_class(p.top1) == kana_idx &&
+                        p.p1 < opts.cls_top2_thresh &&
+                        !page_has_class[static_cast<size_t>(kana_idx)] && p.top2 >= 0 &&
+                        p.top2 < num_classes && effective_class(p.top2) != kana_idx;
+                    if (weak_kana) {
+                        add_candidate_i(p.top2);
+                    } else if (!route_kept) {
                         add_candidate_i(p.top1);
                         bool kana_candidate = effective_class(p.top1) == kana_idx;
                         if (p.p1 < opts.cls_top2_thresh && p.top2 >= 0 &&
@@ -2832,7 +3519,9 @@ struct Engine::Impl {
                             const bool other_symbol = classes[t1] == "other_symbol";
                             const bool short_latin =
                                 classes[t1] == "latin" && short_line;
-                            if (uncertain || other_symbol || short_latin)
+                            const bool stray = prior_strong && t1 != prior_idx && classes[t1] != "latin" &&
+                                               prior_rare[static_cast<size_t>(t1)];
+                            if (uncertain || other_symbol || short_latin || stray)
                                 add_candidate_i(prior_idx);
                         }
                     }
@@ -2931,13 +3620,49 @@ struct Engine::Impl {
             }
             (void)setup_failed;
 
+            // Reads the crops the lines were read from again with another optional reader.
+            // got[i] = 0 where that failed: the line keeps its reading.
+            auto read_again = [&](const std::string& dir, const std::vector<size_t>& lines,
+                                  std::vector<RecOutcome>* outs, std::vector<char>* got) {
+                outs->assign(boxes.size(), RecOutcome());
+                got->assign(boxes.size(), 0);
+                for (size_t i : lines) {
+                    const cv::Mat* cp = &crops[i];
+                    {
+                        std::lock_guard<std::mutex> g(ls[i]->m);
+                        const int org = ls[i]->crop_origin;
+                        if (org == 1) cp = &alt_crops[i];
+                        else if (org >= 2 && static_cast<size_t>(org - 2) < ls[i]->variants.size())
+                            cp = &ls[i]->variants[static_cast<size_t>(org - 2)].crop;
+                    }
+                    std::string e;
+                    if (!sched->submit_reader(
+                            dir, reader_threads(dir), *cp,
+                            [&, i, outs, got](const RecOutcome& oc, const std::string&, bool ok) {
+                                if (!ok) {
+                                    mark_optional_missing(dir);
+                                    add_missing(dir);
+                                    return;
+                                }
+                                (*outs)[i] = oc;
+                                (*got)[i] = 1;
+                            },
+                            &e)) {
+                        mark_optional_missing(dir);
+                        add_missing(dir);
+                        break;
+                    }
+                }
+                sched->wait_idle();
+            };
+
             // --rec-ckb: on a Sorani Kurdish page (decided from the final
             // Arabic-reader readings), re-read every Arabic-reader line with the
             // Kurdish reader. Loaded lazily on the first triggered page.
             if (!opts.rec_ckb_dir.empty()) {
                 std::string arabic_dir;
-                auto ait = opts.script_rec_dirs.find("arabic");
-                if (ait != opts.script_rec_dirs.end() && !ait->second.empty())
+                auto ait = page_recs.find("arabic");
+                if (ait != page_recs.end() && !ait->second.empty())
                     arabic_dir = ait->second;
                 if (!arabic_dir.empty()) {
                     std::vector<size_t> arabic_lines;
@@ -2959,54 +3684,22 @@ struct Engine::Impl {
                     res.ckb_sorani_lines = sorani_lines;
                     res.ckb_lex_llr = lex_llr;
                     res.ckb_lex_words = lex_words;
+                    std::vector<std::string> ar_texts;
+                    for (size_t i : arabic_lines) ar_texts.push_back(ls[i]->by_box.text);
                     const bool trigger =
-                        ckb_page_is_kurdish(arabic_n, sorani_lines, opts.ckb_min_lines) ||
-                        (arabic_n > 0 && lex_words > 0 && lex_llr > opts.ckb_route_lex_margin);
+                        !not_kurdish(ar_texts) &&
+                        (ckb_page_is_kurdish(arabic_n, sorani_lines, opts.ckb_min_lines) ||
+                         (arabic_n > 0 && lex_words > 0 && lex_llr > opts.ckb_route_lex_margin &&
+                          lex_rule_applies(ar_texts, sorani_lines)));
                     res.ckb_triggered = trigger ? 1 : 0;
                     // Missing --rec-ckb: the page is read as if it were not set.
                     if (trigger && !ensure_opt(opts.rec_ckb_dir)) {
                         // skip the Kurdish re-read
                     } else if (trigger) {
                         res.ckb_lines = arabic_n;
-                        std::vector<RecOutcome> outs(boxes.size());
-                        std::vector<char> got(boxes.size(), 0);
-                        for (size_t i : arabic_lines) {
-                            const cv::Mat* cp = &crops[i];
-                            {
-                                std::lock_guard<std::mutex> g(ls[i]->m);
-                                const int org = ls[i]->crop_origin;
-                                if (org == 1) {
-                                    cp = &alt_crops[i];
-                                } else if (org >= 2 &&
-                                           static_cast<size_t>(org - 2) <
-                                               ls[i]->variants.size()) {
-                                    cp = &ls[i]->variants[static_cast<size_t>(org - 2)].crop;
-                                }
-                            }
-                            std::string e;
-                            if (!sched->submit_reader(
-                                    opts.rec_ckb_dir,
-                                    reader_threads(opts.rec_ckb_dir), *cp,
-                                    [&, i](const RecOutcome& oc,
-                                           const std::string& jerr, bool ok) {
-                                        if (!ok) {
-                                            // Optional reader: lines whose
-                                            // re-read failed keep the Arabic
-                                            // reading.
-                                            mark_optional_missing(opts.rec_ckb_dir);
-                                            add_missing(opts.rec_ckb_dir);
-                                            return;
-                                        }
-                                        outs[i] = oc;
-                                        got[i] = 1;
-                                    },
-                                    &e)) {
-                                mark_optional_missing(opts.rec_ckb_dir);
-                                add_missing(opts.rec_ckb_dir);
-                                break;
-                            }
-                        }
-                        sched->wait_idle();
+                        std::vector<RecOutcome> outs;
+                        std::vector<char> got;
+                        read_again(opts.rec_ckb_dir, arabic_lines, &outs, &got);
                         {
                             std::lock_guard<std::mutex> lk(err_m);
                             if (!chain_err.empty()) return chain_err;
@@ -3020,6 +3713,106 @@ struct Engine::Impl {
                             st.reader_dir = opts.rec_ckb_dir;
                             st.routed = st.reader_dir != opts.rec_dir;
                         }
+                    }
+                    if (!opts.rec_arabic_ext_dir.empty() && arabic_n > 0) {
+                        // --rec-arabic-ext: Persian, Urdu, Uyghur, Pashto or Sindhi page.
+                        std::vector<float> confs;
+                        std::vector<std::string> now_texts;
+                        for (size_t i : arabic_lines) {
+                            confs.push_back(ls[i]->by_box.confidence);
+                            now_texts.push_back(ls[i]->by_box.text);
+                        }
+                        // A page taken for Kurdish without letters that only Kurdish has may be one of them.
+                        const int page = trigger ? !sorani_letters_page(now_texts) : arabic_ext_page(ar_texts, confs);
+                        if (std::getenv("QUESEL_OCR_DEBUG_ROUTE"))
+                            std::fprintf(stderr, "arabic-ext page=%d kurdish=%d lines=%d\n", page, trigger, arabic_n);
+                        if (page > 0 && ensure_opt(opts.rec_arabic_ext_dir)) {
+                            std::vector<RecOutcome> outs;
+                            std::vector<char> got;
+                            bool use = page == 2;
+                            if (!use) {
+                                std::vector<size_t> tried;
+                                for (size_t k : longest_lines(ar_texts)) tried.push_back(arabic_lines[k]);
+                                read_again(opts.rec_arabic_ext_dir, tried, &outs, &got);
+                                std::vector<std::pair<float, float>> c;
+                                std::vector<std::string> texts;
+                                for (size_t i : tried)
+                                    if (got[i]) {
+                                        c.emplace_back(ls[i]->by_box.confidence, outs[i].ok ? outs[i].confidence : 0.f);
+                                        texts.push_back(outs[i].text);
+                                    }
+                                use = arabic_ext_wins(c, trigger, texts);
+                            }
+                            if (use) {
+                                read_again(opts.rec_arabic_ext_dir, arabic_lines, &outs, &got);
+                                for (size_t i : arabic_lines) {
+                                    if (!got[i] || !outs[i].ok || text_is_blank(outs[i].text)) continue;
+                                    std::lock_guard<std::mutex> g(ls[i]->m);
+                                    LineState& st = *ls[i];
+                                    if (outs[i].confidence < st.by_box.confidence - opts.arabic_ext_keep) continue;
+                                    st.by_box = outs[i];
+                                    st.reader_dir = opts.rec_arabic_ext_dir;
+                                    st.routed = true;
+                                }
+                                res.ckb_triggered = 0;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --rec-arabic-numbers: the numbers of lines that kept the Arabic reader's text.
+            if (!opts.rec_arabic_numbers_dir.empty()) {
+                const auto ait = page_recs.find("arabic");
+                std::vector<size_t> lines;
+                for (size_t i : jobs)
+                    if (ait != page_recs.end() && ls[i]->reader_dir == ait->second && ls[i]->by_box.ok &&
+                        may_hold_number(ls[i]->by_box))
+                        lines.push_back(i);
+                if (!lines.empty()) {
+                    std::vector<std::string> texts;
+                    for (size_t i : jobs)
+                        if (ls[i]->by_box.ok) texts.push_back(ls[i]->by_box.text);
+                    if (stray_arabic_page(texts)) lines.clear();
+                }
+                if (!lines.empty() && ensure_opt(opts.rec_arabic_numbers_dir)) {
+                    std::vector<RecOutcome> outs;
+                    std::vector<char> got;
+                    read_again(opts.rec_arabic_numbers_dir, lines, &outs, &got);
+                    for (size_t i : lines) {
+                        RecOutcome merged;
+                        if (!got[i] || !outs[i].ok) continue;
+                        std::lock_guard<std::mutex> g(ls[i]->m);
+                        if (merge_numbers(ls[i]->by_box, outs[i], &merged)) ls[i]->by_box = std::move(merged);
+                    }
+                }
+            }
+
+            // --lang-route: the page's language needs letters the fast reader of
+            // its script lacks: read its lines again with the language's reader
+            // and take over the words that hold such letters.
+            if (!opts.lang_route_dir.empty() && !opts.lang_rec_dirs.empty()) {
+                std::vector<std::string> texts;
+                for (size_t i : jobs)
+                    if (ls[i]->by_box.ok) texts.push_back(ls[i]->by_box.text);
+                const int lang = page_language(texts, &res);
+                const std::string dir = lang < 0 ? std::string() : opts.lang_rec_dirs.at(res.page_language);
+                if (lang >= 0 && ensure_opt(dir)) {
+                    std::vector<RecOutcome> outs;
+                    std::vector<char> got;
+                    std::vector<size_t> lines;
+                    for (size_t i : jobs)
+                        if (ls[i]->by_box.ok && lang_route.has_script_word(lang, ls[i]->by_box.text))
+                            lines.push_back(i);
+                    read_again(dir, lines, &outs, &got);
+                    for (size_t i : jobs) {
+                        if (!got[i] || !outs[i].ok || text_is_blank(outs[i].text)) continue;
+                        LineState& st = *ls[i];
+                        std::lock_guard<std::mutex> g(st.m);
+                        RecOutcome merged;
+                        const int n = lang_route.merge(lang, st.by_box, outs[i], &merged);
+                        if (n > 0) st.by_box = std::move(merged);
+                        res.lang_words += n;
                     }
                 }
             }
@@ -3049,8 +3842,8 @@ struct Engine::Impl {
                 };
                 std::string rescue_arabic_dir;
                 {
-                    auto ait = opts.script_rec_dirs.find("arabic");
-                    if (ait != opts.script_rec_dirs.end()) rescue_arabic_dir = ait->second;
+                    auto ait = page_recs.find("arabic");
+                    if (ait != page_recs.end()) rescue_arabic_dir = ait->second;
                 }
                 std::vector<size_t> rs_jobs;
                 std::vector<RestackResult> rs(boxes.size());
@@ -3155,6 +3948,7 @@ struct Engine::Impl {
                     for (size_t i : jobs) {
                         if (!valid[i] || is_curved[i]) continue;
                         LineState& st = *ls[i];
+                        if (st.by_box.tesseract) continue;  // as sure of nonsense as of text
                         if (reread_gate_signal(opts, st.by_box, opts.invert_reread_gate) >=
                             opts.invert_reread_below)
                             continue;
@@ -3494,6 +4288,8 @@ struct Engine::Impl {
         if (!opts.sched_legacy) {
             std::string nerr = run_new();
             if (!nerr.empty()) return nerr;
+            fix_ar_spelling();
+            note_flat_missing(flat_missing);
             std::sort(res.missing_models.begin(), res.missing_models.end());
             *result = res;
             return std::string();
@@ -3674,6 +4470,7 @@ struct Engine::Impl {
             }
             std::vector<ScriptPrediction> preds(boxes.size());
             std::vector<ScriptPrediction> p3(has_cls_new ? boxes.size() : 0);
+            std::vector<float> kana_whole(boxes.size(), 0.f);  // see whole_line_kana
             // Both classifiers are ScriptClassifier instances with the same
             // preprocessing code (BGR -> grayscale aspect-preserving resize into
             // img_w x img_h, normalised to [-1,1]).  Only the input shape from
@@ -3729,6 +4526,11 @@ struct Engine::Impl {
                                 return false;
                             }
                         }
+                    }
+                    if (!whole_line_kana(cls, crops[i], preds[i], &blob_alloc, &ws_alloc,
+                                         &kana_whole[i], &e)) {
+                        *terr = "script classifier: " + e;
+                        return false;
                     }
                     if (num_classes > primary_classes &&
                         static_cast<int>(preds[i].probs.size()) == primary_classes)
@@ -3846,9 +4648,8 @@ struct Engine::Impl {
             int kana_conf_count = 0;
             if (kana_idx >= 0) {
                 for (size_t i : jobs) {
-                    const ScriptPrediction& p = final_preds[i];
-                    if (p.top1 == kana_idx &&
-                        p.p1 >= opts.cls_kana_page_thresh) {
+                    if (kana_evidence(final_preds[i], kana_idx, kana_whole[i]) >=
+                        opts.cls_kana_page_thresh) {
                         ++kana_conf_count;
                     }
                 }
@@ -3928,8 +4729,8 @@ struct Engine::Impl {
             // katakana. (The base reader's CJK share is no evidence: it reads UI icons
             // as Han characters.)
             if (japanese_page) {
-                auto kit = opts.script_rec_dirs.find("kana");
-                if (kit != opts.script_rec_dirs.end() && !kit->second.empty() &&
+                auto kit = page_recs.find("kana");
+                if (kit != page_recs.end() && !kit->second.empty() &&
                     ensure_opt(kit->second)) {
                     // At most the 3 most confident kana lines, each cut to its first
                     // 10x line-height of width (about 10 characters): the kana reader is
@@ -3937,9 +4738,8 @@ struct Engine::Impl {
                     // a Japanese line.
                     std::vector<std::pair<float, size_t>> kl;
                     for (size_t i : jobs) {
-                        const ScriptPrediction& p = final_preds[i];
-                        if (p.top1 == kana_idx && p.p1 >= opts.cls_kana_page_thresh)
-                            kl.push_back({p.p1, i});
+                        const float k = kana_evidence(final_preds[i], kana_idx, kana_whole[i]);
+                        if (k >= opts.cls_kana_page_thresh) kl.push_back({k, i});
                     }
                     std::sort(kl.begin(), kl.end(),
                               [](const auto& a, const auto& b) { return a.first > b.first; });
@@ -3972,6 +4772,10 @@ struct Engine::Impl {
             // candidate to uncertain / other_symbol / short Latin lines and
             // never takes the base fast path.
             int prior_idx = -1;
+            // --page-prior-strong: classes with less than half of the
+            // dominant script's lines; a line of one of them also gets S's reader.
+            bool prior_strong = false;
+            std::vector<char> prior_rare(static_cast<size_t>(std::max(0, num_classes)), 0);
             if (opts.page_prior) {
                 std::vector<int> cnt(num_classes, 0);
                 int total = 0;
@@ -4035,7 +4839,28 @@ struct Engine::Impl {
                                              static_cast<double>(total),
                                          base_reads_s ? 1 : 0);
                         }
-                        if (!base_reads_s) prior_idx = best;
+                        // Enough such lines are S whatever the base reader made of them:
+                        // it reads Cyrillic as Latin look-alikes with confidence > 0.9.
+                        // As in the default scheduler: the script's reader has to agree.
+                        bool strong = opts.page_prior_strong > 0 &&
+                                      bestn >= opts.page_prior_strong;
+                        bool prior = !base_reads_s || strong;
+                        if (prior && opts.page_prior_strong > 0) {
+                            const std::string pdir = reader_dir_for(classes[best]);
+                            RecPool* ppool = ensure_opt(pdir) ? get_pool(pdir, &err, &load_ms) : nullptr;
+                            std::vector<RecOutcome> pout;
+                            prior = ppool &&
+                                    ppool->run(prior_probe_crops(jobs, crops, final_preds, best), &pout, &err) &&
+                                    prior_probe_confirms(pout, classes[best]);
+                            strong = strong && prior;
+                            err.clear();
+                        }
+                        if (prior) prior_idx = best;
+                        if (strong) {
+                            prior_strong = true;
+                            for (int c = 0; c < num_classes; ++c)
+                                prior_rare[static_cast<size_t>(c)] = 2 * cnt[c] < bestn;
+                        }
                     }
                 }
             }
@@ -4117,8 +4942,8 @@ struct Engine::Impl {
                 auto reader_dir_for_class = [&](int idx) -> const std::string& {
                     if (idx >= 0 && idx < num_classes &&
                         classes[idx] == "other_symbol" &&
-                        opts.script_rec_dirs.find("other_symbol") ==
-                            opts.script_rec_dirs.end()) {
+                        page_recs.find("other_symbol") ==
+                            page_recs.end()) {
                         const std::string& cyr = reader_dir_for("cyrillic");
                         if (cyr != opts.rec_dir) return cyr;
                     }
@@ -4127,8 +4952,8 @@ struct Engine::Impl {
                 auto raw_reader_dir_for_class = [&](int idx) -> const std::string& {
                     if (idx >= 0 && idx < num_classes &&
                         classes[idx] == "other_symbol" &&
-                        opts.script_rec_dirs.find("other_symbol") ==
-                            opts.script_rec_dirs.end()) {
+                        page_recs.find("other_symbol") ==
+                            page_recs.end()) {
                         const std::string& cyr = raw_reader_dir_for("cyrillic");
                         if (cyr != opts.rec_dir) return cyr;
                     }
@@ -4178,6 +5003,14 @@ struct Engine::Impl {
                             continue;
                         }
                     }
+                    if (opts.kana_top1_evidence && kana_idx >= 0 && !japanese_page &&
+                        effective_class(p.top1) == kana_idx && p.p1 < opts.cls_top2_thresh &&
+                        !page_has_class[kana_idx] && p.top2 >= 0 && p.top2 < num_classes &&
+                        effective_class(p.top2) != kana_idx) {
+                        // --kana-top1-evidence: weak kana top-1, no kana on the page.
+                        add_candidate(i, p.top2);
+                        continue;
+                    }
                     add_candidate(i, p.top1);
                     bool kana_candidate = effective_class(p.top1) == kana_idx;
                     if (p.p1 < opts.cls_top2_thresh &&
@@ -4219,7 +5052,9 @@ struct Engine::Impl {
                             static_cast<double>(p.p1) < opts.page_prior_below;
                         const bool other_symbol = classes[t1] == "other_symbol";
                         const bool short_latin = classes[t1] == "latin" && short_line;
-                        if (uncertain || other_symbol || short_latin)
+                        const bool stray = prior_strong && t1 != prior_idx && classes[t1] != "latin" &&
+                                           prior_rare[static_cast<size_t>(t1)];
+                        if (uncertain || other_symbol || short_latin || stray)
                             add_candidate(i, prior_idx);
                     }
                 }
@@ -4353,7 +5188,7 @@ struct Engine::Impl {
             const double section_load0 = load_ms;
             // Reverse map: reader directory -> the script class it is for.
             std::map<std::string, std::string> dir_class;
-            for (const auto& kv : opts.script_rec_dirs) {
+            for (const auto& kv : page_recs) {
                 if (!kv.second.empty()) dir_class.emplace(kv.second, kv.first);
             }
             std::map<std::string, std::vector<size_t>> groups;
@@ -4379,14 +5214,14 @@ struct Engine::Impl {
                 if (own) continue;
                 const std::string cls = dominant_script(by_box[i].text);
                 if (cls.empty()) continue;
-                auto it = opts.script_rec_dirs.find(cls);
+                auto it = page_recs.find(cls);
                 if (cls == "han_kana") {
                     for (const char* alt : {"han_kana", "kana", "han"}) {
-                        it = opts.script_rec_dirs.find(alt);
-                        if (it != opts.script_rec_dirs.end() && !it->second.empty()) break;
+                        it = page_recs.find(alt);
+                        if (it != page_recs.end() && !it->second.empty()) break;
                     }
                 }
-                if (it == opts.script_rec_dirs.end() || it->second.empty()) continue;
+                if (it == page_recs.end() || it->second.empty()) continue;
                 if (it->second == reader_dir[i]) continue;
                 if (!ensure_opt(it->second)) continue;  // missing optional reader
                 groups[it->second].push_back(i);
@@ -4456,8 +5291,8 @@ struct Engine::Impl {
             const double cascade_load0 = load_ms;
             std::vector<size_t> sel;
             auto routed_dir_of = [&](const char* script) -> std::string {
-                auto it = opts.script_rec_dirs.find(script);
-                return it == opts.script_rec_dirs.end() ? std::string() : it->second;
+                auto it = page_recs.find(script);
+                return it == page_recs.end() ? std::string() : it->second;
             };
             const std::string latin_dir = routed_dir_of("latin");
             std::string cjk_dir = routed_dir_of("han_kana");
@@ -4611,7 +5446,7 @@ struct Engine::Impl {
             std::vector<size_t> sel;
             int skip_empty = 0, skip_small = 0, skip_symbol = 0;
             for (size_t i : jobs) {
-                if (reread_gate_signal(opts, by_box[i], opts.tta_gate) <
+                if (!by_box[i].tesseract && reread_gate_signal(opts, by_box[i], opts.tta_gate) <
                     opts.tta_threshold()) {
                     const RereadSkip why =
                         reread_skip_reason(opts, crops[i], by_box[i], boxes[i].score);
@@ -4823,8 +5658,8 @@ struct Engine::Impl {
             const auto tckb0 = Clock::now();
             const double ckb_load0 = load_ms;
             std::string arabic_dir;
-            auto ait = opts.script_rec_dirs.find("arabic");
-            if (ait != opts.script_rec_dirs.end() && !ait->second.empty())
+            auto ait = page_recs.find("arabic");
+            if (ait != page_recs.end() && !ait->second.empty())
                 arabic_dir = ait->second;
             if (!arabic_dir.empty()) {
                 std::vector<size_t> arabic_lines;
@@ -4845,9 +5680,13 @@ struct Engine::Impl {
                 res.ckb_sorani_lines = sorani_lines;
                 res.ckb_lex_llr = lex_llr;
                 res.ckb_lex_words = lex_words;
+                std::vector<std::string> ar_texts;
+                for (size_t i : arabic_lines) ar_texts.push_back(by_box[i].text);
                 const bool trigger =
-                    ckb_page_is_kurdish(arabic_n, sorani_lines, opts.ckb_min_lines) ||
-                    (arabic_n > 0 && lex_words > 0 && lex_llr > opts.ckb_route_lex_margin);
+                    !not_kurdish(ar_texts) &&
+                    (ckb_page_is_kurdish(arabic_n, sorani_lines, opts.ckb_min_lines) ||
+                     (arabic_n > 0 && lex_words > 0 && lex_llr > opts.ckb_route_lex_margin &&
+                      lex_rule_applies(ar_texts, sorani_lines)));
                 res.ckb_triggered = trigger ? 1 : 0;
                 if (trigger && !arabic_lines.empty() && ensure_opt(opts.rec_ckb_dir)) {
                     res.ckb_lines = arabic_n;
@@ -4868,8 +5707,120 @@ struct Engine::Impl {
                         routed[i] = reader_dir[i] != opts.rec_dir ? 1 : 0;
                     }
                 }
+                if (!opts.rec_arabic_ext_dir.empty() && arabic_n > 0) {
+                    // --rec-arabic-ext, as in the default scheduler.
+                    std::vector<float> confs;
+                    std::vector<std::string> now_texts;
+                    for (size_t i : arabic_lines) {
+                        confs.push_back(by_box[i].confidence);
+                        now_texts.push_back(by_box[i].text);
+                    }
+                    const int page = trigger ? !sorani_letters_page(now_texts) : arabic_ext_page(ar_texts, confs);
+                    if (page > 0 && ensure_opt(opts.rec_arabic_ext_dir)) {
+                        RecPool* pool = get_pool(opts.rec_arabic_ext_dir, &err, &load_ms);
+                        if (!pool) return err;
+                        std::vector<cv::Mat> rcrops;
+                        std::vector<RecOutcome> outs;
+                        bool use = page == 2;
+                        if (!use) {
+                            const std::vector<size_t> tried = longest_lines(ar_texts);
+                            for (size_t k : tried) rcrops.push_back(chosen_crops[arabic_lines[k]]);
+                            if (!pool->run(rcrops, &outs, &err))
+                                return "recogniser " + opts.rec_arabic_ext_dir + ": " + err;
+                            std::vector<std::pair<float, float>> c;
+                            std::vector<std::string> texts;
+                            for (size_t k = 0; k < tried.size(); ++k) {
+                                c.emplace_back(confs[tried[k]], outs[k].ok ? outs[k].confidence : 0.f);
+                                texts.push_back(outs[k].text);
+                            }
+                            use = arabic_ext_wins(c, trigger, texts);
+                        }
+                        if (use) {
+                            rcrops.clear();
+                            for (size_t i : arabic_lines) rcrops.push_back(chosen_crops[i]);
+                            if (!pool->run(rcrops, &outs, &err))
+                                return "recogniser " + opts.rec_arabic_ext_dir + ": " + err;
+                            for (size_t k = 0; k < arabic_lines.size(); ++k) {
+                                const size_t i = arabic_lines[k];
+                                if (!outs[k].ok || text_is_blank(outs[k].text) ||
+                                    outs[k].confidence < by_box[i].confidence - opts.arabic_ext_keep)
+                                    continue;
+                                by_box[i] = outs[k];
+                                reader_dir[i] = opts.rec_arabic_ext_dir;
+                                routed[i] = 1;
+                            }
+                            res.ckb_triggered = 0;
+                        }
+                    }
+                }
             }
             res.stages.rec_ms += elapsed_ms(tckb0, Clock::now()) - (load_ms - ckb_load0);
+        }
+
+        // --rec-arabic-numbers, as in the default scheduler.
+        if (!opts.rec_arabic_numbers_dir.empty()) {
+            const auto ait = page_recs.find("arabic");
+            std::vector<size_t> lines;
+            for (size_t i : jobs)
+                if (ait != page_recs.end() && reader_dir[i] == ait->second && by_box[i].ok &&
+                    may_hold_number(by_box[i]))
+                    lines.push_back(i);
+            if (!lines.empty()) {
+                std::vector<std::string> texts;
+                for (size_t i : jobs)
+                    if (by_box[i].ok) texts.push_back(by_box[i].text);
+                if (stray_arabic_page(texts)) lines.clear();
+            }
+            if (!lines.empty() && ensure_opt(opts.rec_arabic_numbers_dir)) {
+                const auto tn0 = Clock::now();
+                const double num_load0 = load_ms;
+                RecPool* pool = get_pool(opts.rec_arabic_numbers_dir, &err, &load_ms);
+                if (!pool) return err;
+                std::vector<cv::Mat> rcrops;
+                for (size_t i : lines) rcrops.push_back(chosen_crops[i]);
+                std::vector<RecOutcome> outs;
+                if (!pool->run(rcrops, &outs, &err))
+                    return "recogniser " + opts.rec_arabic_numbers_dir + ": " + err;
+                for (size_t k = 0; k < lines.size(); ++k) {
+                    RecOutcome merged;
+                    if (outs[k].ok && merge_numbers(by_box[lines[k]], outs[k], &merged))
+                        by_box[lines[k]] = std::move(merged);
+                }
+                res.stages.rec_ms += elapsed_ms(tn0, Clock::now()) - (load_ms - num_load0);
+            }
+        }
+
+        // --lang-route, as in the default scheduler.
+        if (!opts.lang_route_dir.empty() && !opts.lang_rec_dirs.empty()) {
+            const auto tl0 = Clock::now();
+            const double lang_load0 = load_ms;
+            std::vector<std::string> texts;
+            for (size_t i : jobs)
+                if (by_box[i].ok) texts.push_back(by_box[i].text);
+            const int lang = page_language(texts, &res);
+            const std::string dir = lang < 0 ? std::string() : opts.lang_rec_dirs.at(res.page_language);
+            if (lang >= 0 && ensure_opt(dir)) {
+                RecPool* pool = get_pool(dir, &err, &load_ms);
+                if (!pool) return err;
+                std::vector<size_t> idx;
+                std::vector<cv::Mat> rcrops;
+                for (size_t i : jobs) {
+                    if (!by_box[i].ok || !lang_route.has_script_word(lang, by_box[i].text)) continue;
+                    idx.push_back(i);
+                    rcrops.push_back(chosen_crops[i]);
+                }
+                std::vector<RecOutcome> outs;
+                if (!rcrops.empty() && !pool->run(rcrops, &outs, &err))
+                    return "recogniser " + dir + ": " + err;
+                for (size_t k = 0; k < idx.size(); ++k) {
+                    if (!outs[k].ok || text_is_blank(outs[k].text)) continue;
+                    RecOutcome merged;
+                    const int n = lang_route.merge(lang, by_box[idx[k]], outs[k], &merged);
+                    if (n > 0) by_box[idx[k]] = std::move(merged);
+                    res.lang_words += n;
+                }
+            }
+            res.stages.rec_ms += elapsed_ms(tl0, Clock::now()) - (load_ms - lang_load0);
         }
 
         // ---- rescue re-reads (--tall-restack / --invert-reread) ----
@@ -4881,8 +5832,8 @@ struct Engine::Impl {
             const double rescue_load0 = load_ms;
             std::string rescue_arabic_dir;
             {
-                auto ait = opts.script_rec_dirs.find("arabic");
-                if (ait != opts.script_rec_dirs.end()) rescue_arabic_dir = ait->second;
+                auto ait = page_recs.find("arabic");
+                if (ait != page_recs.end()) rescue_arabic_dir = ait->second;
             }
             auto read_batch = [&](const std::string& dir,
                                   const std::vector<cv::Mat>& cs,
@@ -4998,6 +5949,7 @@ struct Engine::Impl {
                 std::vector<std::vector<cv::Mat>> iv_crops(boxes.size());
                 for (size_t i : jobs) {
                     if (!valid[i] || is_curved[i]) continue;
+                    if (by_box[i].tesseract) continue;  // as sure of nonsense as of text
                     if (reread_gate_signal(opts, by_box[i], opts.invert_reread_gate) >=
                         opts.invert_reread_below)
                         continue;
@@ -5180,6 +6132,8 @@ struct Engine::Impl {
         }
         res.stages.load_ms = load_ms;
         res.stages.total_ms = elapsed_ms(t0, Clock::now());
+        fix_ar_spelling();
+        note_flat_missing(flat_missing);
         std::sort(res.missing_models.begin(), res.missing_models.end());
         *result = res;
         return std::string();
@@ -5196,7 +6150,29 @@ std::string Engine::init(const Options& opts) {
 }
 
 std::string Engine::run(const cv::Mat& bgr, ImageResult* result) {
+    // Options::perf_hint: ADPF session over the engine threads (perf_hint.h).
+    const Options& po = impl_->opts;
+    const auto perf_t0 = std::chrono::steady_clock::now();
+    if (po.perf_hint > 0) {
+        const std::string pe = impl_->perf_hint.begin(
+            po.perf_hint, static_cast<int64_t>(po.perf_hint_target_ms) * 1000000LL, po.threads,
+            po.perf_hint_tick_ms);
+        if (!pe.empty() && !impl_->perf_hint_warned) {
+            std::fprintf(stderr, "%s\n", pe.c_str());
+            impl_->perf_hint_warned = true;
+        }
+    }
     std::string r = impl_->run(bgr, result);
+    if (po.perf_hint > 0)
+        impl_->perf_hint.end(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - perf_t0).count());
+    if (impl_->sched && impl_->opts.max_readers > 0) {
+        for (const std::string& d : impl_->sched->drop_readers(static_cast<size_t>(impl_->opts.max_readers))) {
+            // Looked up again when a page needs it.
+            std::lock_guard<std::mutex> lk(impl_->optional_m);
+            impl_->optional_ok.erase(d);
+        }
+    }
     static const bool trim_each = [] {
         const char* e = std::getenv("QUESEL_OCR_TRIM_EACH");
         return e && *e && *e != '0';
@@ -5229,6 +6205,8 @@ std::string Engine::run(const cv::Mat& bgr, ImageResult* result) {
 
 void Engine::trim() {
     if (!impl_->initialized) return;
+    impl_->det.trim();
+    if (impl_->has_det_photo) impl_->det_photo.trim();
     if (impl_->sched) impl_->sched->trim();
     if (impl_->cls_pool) impl_->cls_pool->trim();
 #if defined(__GLIBC__)

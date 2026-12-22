@@ -48,7 +48,7 @@
     },
     "v6_small_det_fg": {
       "required": false,
-      "purpose": "larger detector for photos (accurate profile only)",
+      "purpose": "larger detector for photos and for pictures inside screenshots (best, accurate)",
       "licence": "Apache-2.0",
       "source": "PaddleOCR PP-OCRv6 small detector (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
       "changes": "ncnn graph only: fast GELU; weights unchanged (MODEL-CHANGES section 1)"
@@ -62,7 +62,7 @@
     },
     "ckb28_rec": {
       "required": false,
-      "purpose": "Sorani Kurdish reader, used on pages decided to be Kurdish",
+      "purpose": "Sorani Kurdish reader for pages decided to be Kurdish; also reads the numbers in Arabic-script lines",
       "licence": "Apache-2.0",
       "source": "quesel-ocr, fine-tuned from PaddleOCR PP-OCRv5 mobile Arabic recogniser (Apache-2.0) on synthetic lines: Wikipedia ckb/ar text (CC BY-SA 4.0, Wikimedia Foundation / Wikipedia contributors) rendered with Google Fonts families (SIL OFL 1.1)",
       "changes": "new weights (fine-tune), same architecture and dictionary as the Arabic reader (MODEL-CHANGES section 11)"
@@ -87,6 +87,55 @@
       "licence": "Apache-2.0",
       "source": "tessdata_fast {lang}.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
       "changes": "unchanged; tess.txt names the language"
+    },
+    "cyrillic_all_rec": {
+      "required": false,
+      "purpose": "reader for Cyrillic lines, all languages",
+      "licence": "Apache-2.0",
+      "source": "PaddleOCR cyrillic_PP-OCRv5_mobile_rec (PaddlePaddle, Apache-2.0), ncnn conversion",
+      "changes": "ncnn graph only: squeeze-excite 1x1 convolutions after global pooling written as InnerProduct with the same weights (MODEL-CHANGES, 'Cyrillic reader')"
+    },
+    "arx113_rec": {
+      "required": false,
+      "purpose": "reader for Persian, Urdu (Nastaliq too), Punjabi, Pashto, Sindhi and Uyghur pages",
+      "licence": "Apache-2.0",
+      "source": "quesel-ocr, fine-tuned from PaddleOCR PP-OCRv5 mobile Arabic recogniser (Apache-2.0) on synthetic lines: Wikipedia ur/ug/fa/ps/sd/ar text (CC BY-SA 4.0, Wikimedia Foundation / Wikipedia contributors) rendered with 26 fonts under SIL OFL 1.1",
+      "changes": "new weights (fine-tune), same architecture; input stretched 1.6 times in width (MODEL-CHANGES, 'Second Arabic-script reader')"
+    },
+    "lang_route_v3": {
+      "required": false,
+      "purpose": "word table that decides the language of a page (page-language readers, Kurdish page decision)",
+      "licence": "Apache-2.0",
+      "source": "quesel-ocr, word lists from Tatoeba (CC BY 2.0 FR, https://tatoeba.org) and Wikipedia word counts (CC BY-SA 4.0)",
+      "changes": "new data (MODEL-CHANGES, 'Page language rule')"
+    },
+    "tess_vie": {
+      "required": false,
+      "purpose": "Tesseract LSTM reader for Vietnamese pages (needs an engine built with QUESEL_OCR_TESS=ON)",
+      "licence": "Apache-2.0",
+      "source": "tessdata_fast vie.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+      "changes": "unchanged; tess.txt names the language"
+    },
+    "tess_devanagari": {
+      "required": false,
+      "purpose": "Tesseract LSTM reader for Devanagari web pages and screens (needs an engine built with QUESEL_OCR_TESS=ON)",
+      "licence": "Apache-2.0",
+      "source": "tessdata_fast script/Devanagari.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+      "changes": "unchanged; tess.txt names the model"
+    },
+    "tess_int/khmer": {
+      "required": false,
+      "purpose": "Tesseract LSTM reader for Khmer lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+      "licence": "Apache-2.0",
+      "source": "tessdata_fast khm.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
+      "changes": "unchanged; tess.txt names the language"
+    },
+    "tess_int/*": {
+      "required": false,
+      "purpose": "Tesseract LSTM reader for {script} lines (needs an engine built with QUESEL_OCR_TESS=ON)",
+      "licence": "Apache-2.0",
+      "source": "tessdata_best {lang} model (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_best)",
+      "changes": "weights converted to integers with combine_tessdata -c (MODEL-CHANGES, 'Tesseract readers of nine scripts')"
     }
   }
 }

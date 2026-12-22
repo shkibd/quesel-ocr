@@ -21,6 +21,7 @@ struct ScriptClassifier::Impl {
     int img_h = 32;
     int img_w = 256;
     int num_classes = 0;
+    double window_aspect = 0.0;
     std::string input_blob = "in0";
     std::string output_blob = "out0";
     std::vector<std::string> classes;
@@ -167,6 +168,11 @@ ScriptClassifier::~ScriptClassifier() = default;
 const std::vector<std::string>& ScriptClassifier::classes() const {
     return impl_->classes;
 }
+void ScriptClassifier::set_window_aspect(double aspect) { impl_->window_aspect = aspect; }
+bool ScriptClassifier::is_windowed(const cv::Mat& bgr) const {
+    return impl_->window_aspect > 0.0 &&
+           bgr.cols > std::max(1, static_cast<int>(std::lround(bgr.rows * impl_->window_aspect)));
+}
 int ScriptClassifier::img_h() const { return impl_->img_h; }
 int ScriptClassifier::img_w() const { return impl_->img_w; }
 
@@ -190,7 +196,7 @@ bool ScriptClassifier::init(const std::string& dir, bool fp16, bool vulkan,
     }
 
     impl_->net.opt.num_threads = 1;
-    apply_net_options(impl_->net.opt, omp_blocktime);
+    apply_net_options(impl_->net.opt, omp_blocktime, NetRole::kClassifier);
     impl_->net.opt.use_fp16_packed = fp16;
     impl_->net.opt.use_fp16_storage = fp16;
     impl_->net.opt.use_fp16_arithmetic = fp16;
@@ -214,11 +220,16 @@ bool ScriptClassifier::init(const std::string& dir, bool fp16, bool vulkan,
     return true;
 }
 
-bool ScriptClassifier::prepare(const cv::Mat& bgr, ncnn::Mat* in_out,
-                               std::string* err) const {
-    if (bgr.empty() || bgr.channels() != 3) {
+bool ScriptClassifier::prepare(const cv::Mat& full, ncnn::Mat* in_out,
+                               std::string* err, bool whole_line) const {
+    if (full.empty() || full.channels() != 3) {
         if (err) *err = "classifier expects a BGR crop";
         return false;
+    }
+    cv::Mat bgr = full;
+    if (!whole_line && is_windowed(full)) {
+        const int w = std::max(1, static_cast<int>(std::lround(full.rows * impl_->window_aspect)));
+        bgr = full(cv::Rect((full.cols - w) / 2, 0, w, full.rows));
     }
     const int src_h = bgr.rows, src_w = bgr.cols;
     const int H = impl_->img_h, W = impl_->img_w;
@@ -232,7 +243,7 @@ bool ScriptClassifier::prepare(const cv::Mat& bgr, ncnn::Mat* in_out,
     cv::Mat gray;
     cv::cvtColor(bgr, gray, cv::COLOR_BGR2GRAY);
     cv::Mat resized;
-    cv::resize(gray, resized, cv::Size(nw, nh), 0, 0, cv::INTER_LINEAR);
+    resize_u8(gray, resized, cv::Size(nw, nh), cv::INTER_LINEAR);
 
     ncnn::Mat in(W, H, 1);
     in.fill(0.f);

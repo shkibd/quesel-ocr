@@ -9,6 +9,7 @@
 #include <net.h>
 #include <opencv2/core.hpp>
 
+#include "bounded_pool.h"
 #include "quesel_ocr/quesel_ocr.h"
 
 namespace quesel_ocr {
@@ -50,6 +51,9 @@ struct DetSettings {
     double max_aspect = 1.6;
     int photo_long_cap = 0;
     long long pixel_budget = 0;
+    int screen_min_short = 0;  // screenshot-like: short side at least this (0 = off)
+    double screen_min_aspect = 0.0;  // ... only from this aspect ratio up
+    bool screen_landscape = false;   // ... also for landscape pages (minimum height)
 };
 
 class Detector {
@@ -61,11 +65,19 @@ public:
               const Options& opts, std::string* err);
 
     // Resize + normalise; fills the ncnn input and the resized dimensions.
+    // allow_min_short = false ignores screen_min_short (pages with no uniform bands).
     bool prepare(const cv::Mat& bgr, ncnn::Mat* input, int* pw, int* ph,
-                 std::string* err) const;
+                 std::string* err, bool allow_min_short = true) const;
+    // Same, at a given scale (sides rounded to multiples of 32) instead of the resize policy.
+    bool prepare_scaled(const cv::Mat& bgr, double ratio, ncnn::Mat* input, int* pw, int* ph,
+                        std::string* err) const;
+    // The scale the resize policy would give bgr (output width / input width).
+    double policy_ratio(const cv::Mat& bgr, bool allow_min_short = true) const;
 
     // Runs the detector net; *pred holds the probability map.
     bool infer(const ncnn::Mat& input, ncnn::Mat* pred, std::string* err);
+    bool prepare_dims(const cv::Mat& bgr, int rw, int rh, ncnn::Mat* input, int* pw,
+                      int* ph) const;
 
     // DB post-processing, exactly as ppocr_ref.Detector._postprocess.
     bool postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
@@ -73,7 +85,13 @@ public:
 
     const DetSettings& settings() const { return set_; }
 
+    // Frees the buffers kept between runs.
+    void trim() { pool_.shrink(0); }
+
 private:
+    DetectorPool pool_;  // before net_: outlives it
+    size_t pool_keep_ = 0;
+    bool own_pool_ = false;
     ncnn::Net net_;
     DetSettings set_;
     int threads_ = 4;

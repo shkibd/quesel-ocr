@@ -165,6 +165,18 @@ bool arabic_ltr_boundary_visual(const std::string& left, const std::string& righ
 
 bool arabic_ltr_split_pair(uint32_t a, uint32_t b) { return split_pair(a, b); }
 
+bool clause_split(uint32_t prev, uint32_t mark, uint32_t next) {
+    auto hangul = [](uint32_t c) { return c >= 0xAC00 && c <= 0xD7A3; };
+    auto letter = [&](uint32_t c) {
+        return hangul(c) || (bidi_kind(c) != 0 && !is_number_cp(c));
+    };
+    if (hangul(next) && (mark == ',' || mark == '.'))
+        return hangul(prev) || is_number_cp(prev) || prev == ')' || prev == ']' || prev == '%' ||
+               prev == '"' || prev == '\'' || prev == 0x201D || prev == 0x2019;
+    return (mark == ',' || mark == ';' || mark == 0x060C || mark == 0x061B) && letter(prev) &&
+           letter(next);
+}
+
 std::string split_arabic_ltr(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 8);
@@ -195,7 +207,7 @@ std::vector<size_t> rtl_logical_word_order(const std::vector<std::string>& visua
         }
         kind[k] = rtl ? 1 : (latin ? 2 : (num ? 3 : 0));
     }
-    // Same runs as visual_to_logical_rtl (recognizer.cpp), at word level: a
+    // Same runs as rtl_logical_char_order (rtl_order.h), at word level: a
     // left-to-right run continues over neutral words to the next Latin/number
     // word only after a Latin word; runs keep their order, the rest reverses.
     std::vector<std::pair<size_t, size_t>> runs;

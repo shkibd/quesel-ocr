@@ -141,6 +141,27 @@ sysfs (`cpu_capacity`, else `cpuinfo_max_freq`).  When the slowest core has
 less than half the capacity of the fastest it reads with one worker per big
 core on the big cores only, otherwise with one worker per core on all cores
 (measurements in its header comment; `quesel_ocr_cli --device-auto` does the same).
+`probe_cpu_layout(&opts, page, rounds, &result)` (20 Dec) then times that
+default against up to four alternatives on a real page (workers pinned to the
+fastest cores, one detector thread fewer, half the detector threads, all
+cores on big.LITTLE), each with its own `Engine::init`, a warm-up and `rounds`
+timed runs, twice in alternating order, and keeps an alternative only if its
+median is at least 10 % faster.  The app runs it once per device and engine
+version and caches the four layout fields; `quesel_ocr_cli --probe-layout IMAGE
+[--probe-rounds N]` runs it before the image loop and prints every layout's
+median.  Tensor G4: picks pinned workers + 2 detector threads (p50 -23 %);
+Snapdragon 845 and 662: keep the default.
+`opts.perf_hint` (default 2; `--perf-hint 0|1|2`, Android API 33+, a no-op
+elsewhere) runs each `Engine::run` inside an `APerformanceHint` session over
+the engine's own threads (persistent reader and classifier workers, the
+calling thread and its OpenMP team), with target `opts.perf_hint_target_ms`
+(33 ms, below any real run so the session always asks for more); a helper
+thread reports the elapsed time every `opts.perf_hint_tick_ms` (50 ms, 0 = only
+at the end) so the session does not go stale during the run, and mode 2 sends
+`notifyWorkloadSpike` (API 36+) at the start.  Where the device's power HAL has
+no hint sessions the first run prints `perf hint: createSession failed` once
+and nothing else changes.  Tensor G4: p50 -50 % after 3 s idle, -38 % warm
+(`docs/MODEL-CHANGES.md`, "Recent SoCs").
 fp16 is always on: ncnn uses fp16 arithmetic only where the CPU has it.
 `opts.fp32_models` (`--fp32-models a,b`, directory names) keeps the listed
 models in fp32 while the rest run in fp16 (on ARM fp16 arithmetic changes some
@@ -155,9 +176,12 @@ See `docs/MODEL-CHANGES.md` section 13 for the INT8 reader.
 
 Memory: each recogniser/classifier worker keeps at most `opts.pool_cap_mb`
 (default 8 MiB, `--pool-cap-mb`) of freed ncnn buffers per pool for reuse;
-ncnn's own pool kept everything (SD845 best profile, 240 screenshots, 8 workers:
+ncnn's own pool kept everything (Snapdragon 845 best profile, 240 screenshots, 8 workers:
 1.28 GB peak; cap 8: 430-450 MB at the same speed; cap 0: 230 MB but 35%
-slower).  `Engine::trim()` frees the cached buffers (models stay loaded):
+slower).  The detectors keep at most 64 MiB each.  Of the line readers at most
+`opts.max_readers` (`--max-readers`, default 8, 0 = no limit) stay loaded
+between images besides the base reader; the least recently used ones are
+unloaded and load again when a page needs them.  `Engine::trim()` frees the cached buffers (models stay loaded):
 call it when the app goes idle or from `onTrimMemory`, never during `run()`.
 
 Threading: `Engine::init`/`run`/`run_pixels` are not thread-safe on the same
@@ -167,11 +191,11 @@ from one thread at a time, or use one `Engine` per thread (each keeps its own
 model copies and pools).  Inside one run the engine uses `opts.threads`
 detector threads and `opts.rec_workers` recogniser workers; the profile's
 `--cascade-threads` (a re-read setting, not a device setting) splits workers
-for the cascade reader (profiles: 1 since 19 Dec; same output, SD865 9-18 % and SD845
-up to 7 % faster than 2 on dense/Japanese pages, SD662 1-3 % slower).  Per-device knobs the app sets after loading a profile
+for the cascade reader (profiles: 1 since 19 Dec; same output, Snapdragon 865 9-18 % and Snapdragon 845
+up to 7 % faster than 2 on dense/Japanese pages, Snapdragon 662 1-3 % slower).  Per-device knobs the app sets after loading a profile
 are `opts.threads`, `opts.rec_workers`, `opts.fp16`, `opts.big_cores`,
 `opts.omp_blocktime`, `opts.rec_omp_blocktime`, `opts.cls_pool`,
-`opts.pin_workers` and, in the Android
+`opts.pin_workers`, `opts.perf_hint` and, in the Android
 build only, `opts.vulkan_det`/`opts.vulkan_rec`.  Thread counts and `--fp16`
 are deliberately not part of the profiles.
 
@@ -324,10 +348,18 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--cls-fastpath-thresh F] [--cls-new-page-share F]
           [--cls-fastpath-share F] [--cls-kana-page-share F]
           [--page-prior 0|1] [--page-prior-share F] [--page-prior-below F]
+          [--page-prior-strong N] [--cls-window A]
+          [--lang-route DIR] [--lang-rec LANG=DIR ...] [--lang-min-words N] [--lang-min-share F]
+          [--flat-rec SCRIPT=DIR ...] [--flat-rec-share F]
           [--min-conf F] [--min-conf-short F] [--filter-symbols 0|1]
           [--reread-min-crop N] [--reread-skip-det F] [--crop-margin F]
           [--det-policy fixed|adaptive] [--long-cap N] [--short-side N]
           [--small-max-long N] [--max-aspect F] [--photo-long-cap N]
+          [--det-collapse-bands N] [--det-collapse-keep N] [--det-collapse-tol N]
+          [--screen-min-short N] [--screen-min-aspect F] [--screen-min-bands 0|1]
+          [--screen-landscape 0|1] [--screen-blocks KPX] [--screen-block-max-ratio F]
+          [--screen-block-gain G] [--screen-block-photo 0|1]
+          [--photo-first-scale F] [--photo-small-px F] [--photo-max-flat F]
           [--pixel-budget N] [--det-thresh F] [--det-box-thresh F]
           [--det-unclip-ratio F] [--crop-margin F] [--det-curved 0|1]
           [--det-curved-ratio F] [--det-curved-dual 0|1]
@@ -379,7 +411,7 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
 
 Defaults: threads 4, rec-workers 4, fp16 0, Vulkan off, all cores, openmp
 blocktime: ncnn default 20 (`--omp-blocktime N` overrides; 0 made the 4-thread
-detector about 3x slower on the SD845, 71 -> 235 ms), classifiers serial
+detector about 3x slower on the Snapdragon 845, 71 -> 235 ms), classifiers serial
 (`--cls-pool 0`; `1` = thread pool, `2` = OpenMP team, faster only on 150+-line
 pages), warmup 1, repeats 1.  `--rec-omp-blocktime N` sets the blocktime for
 reader nets only (default -1 = use `--omp-blocktime`): the detector, script
@@ -432,8 +464,9 @@ the kana reader's reading actually contains kana; kana and han lines then use
 the kana reader.  On a routed page a line classified as latin/han whose base
 reading is already confident (>= `--route-keep-conf`, default 0.9999) keeps the
 base reading unless its own class is another script.  The Arabic reader
-config enables `rec_rtl 1` (visual LTR -> logical order),
-`rec_strip_ar_marks 1` and `rec_ascii_digits 1`.
+config enables `rec_w_scale S` (stretch the input horizontally by S; 1 when absent), `rec_rtl 1` (visual LTR -> logical order),
+and `rec_strip_ar_marks 1`. Eastern Arabic digits stay as printed; `--ascii-digits 1` writes them as 0-9
+(the old `rec_ascii_digits` key is ignored).
 
 Right-to-left text order (`rec_rtl`): the reader's visual left-to-right text
 is reordered with the Unicode bidi rules for a right-to-left line. Latin words
@@ -445,7 +478,13 @@ Signs next to a number (`%`, `٪`, `$`, `°`, ...) move with it only when the
 number follows a Latin word or starts the line (bidi W5). After an Arabic
 letter the number is an Arabic number (W2) and the sign stays a separate
 neutral: "خصم 50% اليوم" is shown as "اليوم %50 خصم" and read back correctly.
-Lines without a right-to-left letter are left as read.
+Lines without a right-to-left letter are left as read. Brackets and guillemets in right-to-left
+runs are mirrored (bidi L4), so "(" opens in reading order.
+
+At the end of a page the letter codes that look alike are set to those of the page's language:
+Persian yeh and kaf on Persian pages, the Uyghur yehs, Persian or Arabic digits
+(`src/ar_spelling.h`). A comma or semicolon between two letters, and a full stop before a Hangul
+syllable, get a space after them.
 
 An Arabic-script letter followed by a Latin letter or digit, or a Latin letter
 followed by an Arabic letter, is split into two words ("متر2" -> "متر 2"). This
@@ -487,6 +526,26 @@ default so the default pipeline keeps parity):
   Stray second guesses (Arabic on a Japanese sign, 22 of 123 lines) were a third read per line.
   Host dev MEAN 0.5223 -> 0.5237 (scene_latin +0.006, curved +0.009, ukrainian -0.003),
   scene_arabic mean time 436 -> 304 ms. On in all profiles.
+* `--kana-top1-evidence 1`: a line whose top-1 script is kana below `--cls-top2-thresh`, on a
+  page that is not Japanese and has no line classified kana at >= `--cls-top2-thresh`, is read
+  by its top-2 script's reader only, not by the kana reader (v6 small, the slowest reader).
+  Latin UI lines classified kana at ~0.46 sent 2-3 lines per page to it. Host: every dev
+  subset within -0.0007 (fast, best, accurate; dev MEAN 0.5159 -> 0.5162 fast, 0.5537 ->
+  0.5541 accurate), scene_kurdish within -0.0002. Phones (realdev, p95): Snapdragon 865
+  581 -> 520-524 ms, Snapdragon 662 3128 -> 2913-2923 ms, Snapdragon 845 898 -> 876-882 ms.
+  On in all profiles (20 Dec).
+* `--new-script-base-veto F`: a line whose base (v6 tiny) reading is non-blank with
+  confidence >= F is neither page evidence for a new-script class (`--script-cls-new`) nor
+  moved to one. The new-script classifier calls small Latin web text Malayalam or Georgian at
+  0.5-0.7; two such lines sent a 19-line page the base reader read at median 0.98 to the v5
+  and Tesseract readers (host 913 -> 265 ms; 4.8 s on a Snapdragon 662). 0.95: every subset of
+  dev + jp_ext_a + the 17 script_pages sets within -0.0002 on fast, best and accurate (script
+  pages unchanged), scene_kurdish unchanged; 0.9 lost 0.004 on Armenian. 0.95 in all profiles
+  (20 Dec). Phones, realdev, with `--kana-top1-evidence 1` in both arms (off, off / on, on):
+  Snapdragon 865 best p95 511, 529 / 478, 478 ms, mean 246, 250 / 240, 239 ms; Snapdragon 662
+  fast p95 2909, 2949 / 2895, 2867 ms, mean 1115, 1115 / 1096, 1095 ms; Snapdragon 845 best
+  inside its run-to-run drift (mean 725, 631 / 700, 699 ms). Default scheduler only
+  (`--sched legacy` reads the base lines later).
 * `--page-prior 1` (off by default): page-level script prior for every per-script reader.
   When confident long lines (crop width >= 2 x height and >= 64 px, top-1 probability
   >= 0.8) are dominated by a non-base script S with at least `--page-prior-share`
@@ -500,6 +559,40 @@ default so the default pipeline keeps parity):
   On `scene_arabic` host dev with `--page-prior 1` F1 0.6240 -> 0.6551; scene_latin,
   curved_totaltext, documents/forms/receipts, scene_japanese, video_cleartext and
   meme_hard are unchanged or slightly better, scene_kurdish +0.0010.
+* `--page-prior-strong N` (off by default): with at least N confident long lines of S the base
+  reader's confidence is ignored (it reads Cyrillic as Latin look-alikes, "METPO", at 0.9 and
+  more, which used to switch the prior off and send whole Cyrillic pages to the base reader),
+  and lines of a script with less than half as many lines as S get S's reader too. With this option every page
+  prior has to be confirmed: S's reader reads up to 3 of the most confident S lines first, and most of them must come out in S.
+* `--cls-window A` (off by default): the script classifiers see the middle part of a line, at
+  most A line heights wide, at full height.  Without it the whole line is shrunk to the 256 px
+  input, so a 911x48 line became 13 px high and was often called Japanese or Thai.
+  A wide line called Han or kana is classified once more as a whole: the middle of a Japanese line is
+  often all kanji, and either view counts for the Japanese-page decision.
+* `--flat-rec SCRIPT=DIR` (off by default): the script's reader on page-like images, where at
+  least `--flat-rec-share` (0.5) of the pixels have one tone (web pages, app screens, scans);
+  photos keep `--rec-SCRIPT`. Shipped: Devanagari with the Tesseract reader. If DIR is not
+  installed, `--rec-SCRIPT` reads the page and `missing_models` names DIR when the page has text in that script.
+* `--rec-arabic-numbers DIR` (off by default): second reader for the numbers of lines that the
+  Arabic reader read. Lines that may hold a number are read again and only the numbers are taken
+  over (`src/number_merge.h`). The profiles use `ckb28_rec`.
+* `--rec-arabic-ext DIR` (off by default): second Arabic-script reader for Persian, Urdu, Punjabi,
+  Uyghur, Pashto and Sindhi pages (shipped: `arx113_rec`). Pages in one of them by their words or
+  letters are read again with it. On other Arabic-script pages whose median line confidence is
+  below `--arabic-ext-below` (0.90) the three longest lines are tried, and the page is read again if
+  their confidence rises by `--arabic-ext-margin` (0.20) to at least `--arabic-ext-min` (0.70). A page that the Kurdish rule took but that
+  shows no Sorani letters is tried the same way. A line keeps its first reading where the new one is
+  less sure by `--arabic-ext-keep` (0.10).
+* `--lang-route DIR` with `--lang-rec LANG=DIR` (off by default): page language rule for
+  languages whose letters the base reader cannot write or often gets wrong (shipped:
+  Vietnamese, Azerbaijani, Romanian, Turkish).
+  A page whose readings hold `--lang-min-words` (3) typical words of the language, and at least
+  `--lang-min-share` (0.08) of its words of that script, is read again by the language's reader.
+  Words are aligned; a word that holds a letter the fast reader lacks, or that agrees after
+  folding the accents, replaces the first reading.  The table is built by
+  `tools/lang_route_build.py`.  A missing reader or table leaves the page as it was.
+  With the table loaded, a page recognised as Persian, Urdu or Uyghur never goes to
+  `--rec-ckb` (Persian shares words and letters with Sorani).
 * Japanese pages: a line classified `kana` makes the page Japanese only if the page's base
   reading is CJK-heavy (>= 25 % CJK characters) or the kana reader's reading of the kana
   lines contains hiragana/katakana. A stray kana prediction on a Latin page used to turn
@@ -788,11 +881,51 @@ Otherwise the long side is capped at `--long-cap` (default 960); non-screenshot
 large photos can use `--photo-long-cap` (default 0 = same as `--long-cap`).
 `--pixel-budget N` then shrinks any result above N pixels (0 = off).
 
+Phone screenshots (all three profiles since 21 Dec). A 20:9 screenshot (1080x2400) capped at
+long side 960 is 432 px wide at the detector, too small for stylised text in a picture shown
+on the screen (quesel reads the whole screen). Three options, all off by default:
+* `--det-collapse-bands N` (profiles: 32): on portrait screenshot-like images (taller than
+  wide, aspect >= `--max-aspect`), every run of at least N uniform rows (each pixel within
+  `--det-collapse-tol`, default 10, of the row's first pixel in every channel) is cut to
+  `--det-collapse-keep` rows (default 16, half at each end) before detection, when that removes
+  at least 10 % of the rows. The cut page is detected at the uncut page's scale and the boxes
+  are mapped back, so only the detector time changes (letterboxed memes, blank app space).
+* `--screen-min-short N` (profiles: 600) with `--screen-min-aspect F` (profiles: 1.9): portrait
+  screenshot-like images of aspect >= F get a detector width of at least N px (never above the
+  original's), even past `--long-cap`. 16:9 images (540 px at the cap) are unchanged.
+* `--screen-min-bands 1` (profiles: on): the minimum width applies only when the page has a
+  uniform band of `--det-collapse-bands` rows. Screenshots have one; camera photos do not, and
+  tall photos (handwritten pages) lost accuracy at the larger scale.
+* `--screen-landscape 1` (profiles: on): landscape screenshot-like images get the same minimum
+  short side (their height) when that height is at least `--screen-min-short` (screen captures;
+  smaller wide images such as page crops keep the plain policy). With `--screen-min-bands`, a
+  run of uniform rows or columns counts as the band. Nothing is cut on them.
+* `--screen-blocks KPX` (profiles: fast 600, best and accurate 1000) with
+  `--screen-block-max-ratio F` (default 2.0, profiles 1.0) and `--screen-block-gain G`
+  (default 1.4): on screenshot-like pages with a band, the page is cut along runs of 16+
+  uniform rows and columns (XY-cut, 6 levels). A block of at least 96x96 px and at most 90 %
+  of the page is a picture when its most common colour differs from the page colour just
+  outside it or when 45 % of it is far from that colour (a framed picture, a chat thumbnail,
+  a photo); a text paragraph on the page background is neither. A picture whose own detector
+  scale (the policy for an image of its size, at most F, and at most KPX thousand pixels)
+  is at least G times the page's is detected again alone (at most two blocks, the largest
+  gains first): the page boxes centred in it are replaced by its boxes.
+* `--screen-block-photo 1` (off by default): picture blocks are detected with `--det-photo`
+  when it is loaded. A block where it finds fewer lines than the page pass did (it joins
+  tightly set lines) is detected with `--det` instead.
+Measurements are in `docs/MODEL-CHANGES.md` ("Phone screenshots" and "Pictures inside
+screenshots").
+
 `--det-photo DIR` loads a second detector (ncnn only, its own `cfg.txt`) and uses
 it for images that are not screenshot-like (aspect max/min < `--max-aspect`);
 screenshot-like images keep `--det`.  The resize policy is the same for both.
 Off (not given) = no change.  The profiles use v6 tiny for screenshots and v6
 small for photos.
+`--photo-first-scale F` (off by default) detects such images first at F times the policy scale;
+the full-scale pass follows only when at least two boxes and a quarter of all boxes are lower
+than `--photo-small-px` (14) detector pixels.
+`--photo-max-flat F` (off by default): an image with at least that share of pixels within 12
+grey levels of one level is a scan and keeps `--det` at full scale.
 
 DB overrides `--det-thresh`, `--det-box-thresh` and `--det-unclip-ratio`
 (< 0 = value from `det cfg.txt`).

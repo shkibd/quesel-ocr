@@ -89,6 +89,8 @@ struct ImageResult {
     int ckb_lex_words = 0;
     int ckb_triggered = 0;
     int ckb_lines = 0;
+    std::string page_language;  // --lang-route decision ("" = none)
+    int lang_words = 0;         // words replaced by the --lang-rec reader
     // Arabic/Sorani space corrector edits on this image (--ar-space-fix).
     int ar_spaces_inserted = 0;
     int ar_spaces_deleted = 0;
@@ -107,7 +109,7 @@ struct Options {
     int threads = 4;                     // detector ncnn threads
     int rec_workers = 4;                 // recogniser worker threads (num_threads=1 each)
     // OpenMP busy-wait block time in milliseconds for every ncnn::Net; -1 keeps the
-    // ncnn default (20).  0 made the multi-threaded detector 3x slower on the SD845
+    // ncnn default (20).  0 made the multi-threaded detector 3x slower on the Snapdragon 845
     // (threads sleep after every layer); the single-threaded nets do not use it.
     int omp_blocktime = -1;
     // OpenMP block time for reader nets only (`--rec-omp-blocktime`); -1 uses
@@ -118,7 +120,7 @@ struct Options {
     // How the per-line classifiers (script, new-script, orientation) run over a page:
     // -1 default (= 0), 0 serial on the calling thread, 1 persistent std::thread pool,
     // 2 OpenMP team (reuses the detector's warm OpenMP threads; pool when built without
-    // OpenMP).  On the SD845 serial was fastest on realdev (cls 17 ms vs 26-27 ms: the
+    // OpenMP).  On the Snapdragon 845 serial was fastest on realdev (cls 17 ms vs 26-27 ms: the
     // parallel workers land on little cores); only 150+-line pages gain (46 -> 33 ms).
     int cls_pool = -1;
     // --sched legacy: old per-reader RecPool stages (one pool per reader dir).
@@ -153,6 +155,10 @@ struct Options {
     // turns the page fast path off (0 = off; cls_fastpath_thresh covers new scripts).
     double cls_fastpath_old = 0.0;
     std::map<std::string, std::string> script_rec_dirs;
+    // --flat-rec SCRIPT=DIR: the script's reader on page-like images, where at least
+    // flat_rec_share of the pixels have one tone (web pages, app screens, scans).
+    std::map<std::string, std::string> flat_rec_dirs;
+    double flat_rec_share = 0.5;         // --flat-rec-share
     // Lines with top-1 script probability below this are read by the top-2
     // readers and the better result is kept.
     float cls_top2_thresh = 0.65f;
@@ -166,6 +172,18 @@ struct Options {
     // script as its top-1 at >= cls_top2_thresh (a stray Arabic top-2 on a Japanese page
     // cost a third reader per line).
     bool top2_page_evidence = false;
+    // A line whose top-1 script is kana below cls_top2_thresh, on a page that is not Japanese
+    // and has no line classified kana at >= cls_top2_thresh, is read by its top-2 script's
+    // reader instead of the kana reader (the v6 small reader, the slowest one). Latin UI
+    // lines misclassified as kana cost 2.2-3.3 s per page on a Snapdragon 662.
+    bool kana_top1_evidence = false;
+    // A line whose base (v6 tiny) reading is non-blank with confidence >= this neither counts
+    // as page evidence for a new-script class (script_cls_new) nor moves to one (0 = off).
+    // The new-script classifier calls small Latin web text Malayalam/Georgian at 0.5-0.7;
+    // the page then leaves the base fast path and every line goes to a v5 or Tesseract reader
+    // (4.8 s on a Snapdragon 662 for a 19-line page the base reader read at 0.98). Only the
+    // default scheduler path applies it (sched_legacy reads the base lines later).
+    double new_script_base_veto = 0.0;
     // Page-level script prior: when confident long lines (width >= 2*height
     // and >= 64 px, top-1 script probability >= 0.8) of the page are
     // dominated by a non-base script S (share >= page_prior_share), every
@@ -179,6 +197,10 @@ struct Options {
     bool page_prior = false;
     double page_prior_share = 0.5;
     double page_prior_below = 0.8;
+    // With at least this many confident long S lines the base reader's confidence no
+    // longer matters (it reads Cyrillic as Latin look-alikes, "METPO", at 0.9 and more),
+    // and lines of scripts rare on the page get S's reader too. 0 = off.
+    int page_prior_strong = 0;
     // Page fast path guard: if any line's top-1 class is a script the base
     // reader cannot read (anything other than latin / han / kana / other_symbol;
     // the legacy 9-class "han_kana" name is also accepted as base-readable) with
@@ -263,9 +285,54 @@ struct Options {
     std::string ckb_route_lex_dir;
     double ckb_route_lex_margin = 0.0;   // --ckb-route-lex-margin
     double ckb_route_lex_oov = -18.0;    // --ckb-route-lex-oov
+    // Reader for the numbers of Arabic-script lines (--rec-arabic-numbers DIR). The Arabic
+    // reader drops and repeats digits, Persian ones above all. A line with a number is read
+    // again with this reader and its numbers are taken over; the words stay. Empty = off.
+    std::string rec_arabic_numbers_dir;
+    // Second Arabic-script reader (--rec-arabic-ext DIR) for Persian, Urdu (Nastaliq
+    // too), Punjabi, Uyghur, Pashto and Sindhi. A page in one of them by its words (--lang-route) or letters is
+    // read again with it. On other pages where the Arabic reader's median line confidence is
+    // below --arabic-ext-below, the three longest lines are tried, and the page is read again if
+    // their confidence rises by --arabic-ext-margin on average to at least
+    // --arabic-ext-min. A line keeps its first reading
+    // where the new one is --arabic-ext-keep less sure. Never on pages with Sorani
+    // letters.
+    std::string rec_arabic_ext_dir;
+    float arabic_ext_below = 0.90f;
+    float arabic_ext_margin = 0.20f;
+    float arabic_ext_min = 0.70f;
+    float arabic_ext_keep = 0.10f;
+    // Eastern Arabic digits are written as printed; true writes them as 0-9 (--ascii-digits 1).
+    bool ascii_digits = false;
+    // Page language rule (--lang-route DIR, --lang-rec LANG=DIR, repeatable):
+    // languages whose letters the base reader cannot write or often gets wrong
+    // (Vietnamese, Azerbaijani, Romanian, Turkish).
+    // A page whose readings hold at least --lang-min-words typical words of one
+    // of them, and at least --lang-min-share of its words of that script, is
+    // read a second time by the language's reader; words holding a letter the
+    // fast reader lacks replace the first reading.  Needs both options.
+    std::string lang_route_dir;
+    std::map<std::string, std::string> lang_rec_dirs;
+    int lang_min_words = 3;
+    double lang_min_share = 0.08;
     // Pin recogniser workers to CPUs, fastest first; workers on slower cores (big.LITTLE)
     // take only the narrowest remaining crops when every fast worker is busy.
     bool pin_workers = false;
+    // Android performance hint (ADPF, API 33+; a no-op elsewhere or where the device has no
+    // support): each Engine::run is a unit of work of an APerformanceHint session over the
+    // engine's own threads (never the app's), with target duration perf_hint_target_ms and the
+    // actual duration reported after the run. The system then raises the CPU clocks for the
+    // engine at once instead of after it has been busy for a while. 0 = off, 1 = on,
+    // 2 = also notifyWorkloadSpike (API 36+; on older Android the same as 1) at each run.
+    // Tensor G4, realdev40 after 3 s idle, p50: off 498-501 ms, 1 285-297, 1 + heartbeat
+    // 258-269, 2 + heartbeat 248-252 (20 Dec).
+    int perf_hint = 2;
+    // Target below any real run time, so the session always asks for more speed.
+    int perf_hint_target_ms = 33;
+    // Heartbeat: while a run lasts, report the time since the last report every this many ms
+    // (0 = report only at the end). Without it the session can go stale in the middle of a
+    // long run (Tensor power HAL: after target x StaleTimeFactor, 5 x 33 ms) and lose the boost.
+    int perf_hint_tick_ms = 50;
     // Threads per cascade-reader worker (ncnn num_threads); the cascade pool then has
     // rec_workers / cascade_threads workers. Few lines are re-read, so per-line latency
     // matters more than throughput there.
@@ -402,8 +469,52 @@ struct Options {
     int det_short_side = 0;              // upscale small photos so short side reaches this (0=off)
     int det_small_max_long = 1100;       // only upscale when original long side <= this
     double det_max_aspect = 1.6;         // aspect >= this counts as screenshot-like
+    // Photos (aspect below det_max_aspect): first detection pass at this share of
+    // the policy scale (0 = one pass at full scale).  The full-scale pass follows
+    // only when the first one finds small text: at least a quarter of its boxes
+    // (and two of them) lower than det_photo_small_px detector pixels.
+    // Scans and documents (at least this share of the pixels within 12 grey
+    // levels of one level) keep the base detector at full scale.  0 = no check.
+    double det_photo_max_flat = 0.0;     // --photo-max-flat
+    double det_photo_first = 0.0;        // --photo-first-scale
+    double det_photo_small_px = 14.0;    // --photo-small-px
     int det_photo_long_cap = 0;          // >0: long-side cap for non-screenshot large photos
     long long det_pixel_budget = 0;      // max detector input pixels (0 = off)
+    // Portrait screenshot-like images: the detector input's width is at least this (never above
+    // the original's), even when that takes the long side past det_long_cap (0 = off). A 20:9
+    // phone screenshot capped at long side 960 is 432 px wide, too small for text in pictures.
+    int det_screen_min_short = 0;
+    double det_screen_min_aspect = 0.0;  // det_screen_min_short only from this aspect ratio up
+    // det_screen_min_short only for pages with a uniform band of det_collapse_bands rows
+    // (screenshots; camera photos have none).
+    bool det_screen_min_needs_bands = false;
+    // Landscape screenshot-like images (wider than tall) also get det_screen_min_short (their
+    // height) when that height is at least det_screen_min_short (screen captures; smaller wide
+    // images such as page crops keep the plain policy); with det_screen_min_needs_bands, a run of det_collapse_bands uniform rows or
+    // columns counts as the band. No bands are cut on them.
+    bool det_screen_landscape = false;
+    // Portrait screenshot-like images: uniform horizontal bands (rows whose pixels all lie within det_collapse_tol of the row's
+    // first pixel) at least this many rows tall are cut to det_collapse_keep rows before
+    // detection, at the uncut page's scale, and the boxes are mapped back (0 = off). Letterboxed
+    // images and blank space in screenshots then cost no detector time.
+    int det_collapse_bands = 0;
+    int det_collapse_keep = 16;
+    int det_collapse_tol = 10;
+    // Screenshots with a uniform band (see det_screen_min_needs_bands): picture blocks found by
+    // cutting the page along uniform rows and columns, that the page pass sees at less than
+    // 1/det_block_gain of the scale they would get as an image of their own (capped at
+    // det_block_max_ratio), are detected again on their own and replace the page's boxes inside
+    // them (a chat thumbnail, a picture in a landscape screen). At most two blocks, each at most
+    // det_screen_blocks thousand detector pixels (0 = off).
+    int det_screen_blocks = 0;
+    double det_block_max_ratio = 2.0;
+    double det_block_gain = 1.4;
+    // Detect picture blocks with the photo detector (det_photo_dir) when it is loaded; a
+    // block where it finds fewer lines than the page pass did goes to the base detector.
+    bool det_block_photo = false;
+    // Script classifiers: lines wider than this many line heights are classified
+    // on their middle part at full height; 0 = shrink the whole line to fit.
+    double cls_window_aspect = 0.0;
 
     // Optional MNN detector backend ("ncnn" default, or "mnn"). With MNN,
     // preprocessing and DB post-processing stay in the engine and only the
@@ -482,12 +593,16 @@ struct Options {
     bool line_debug = false;
     // --pool-cap-mb N: bytes (MiB) of freed ncnn buffers each recogniser /
     // classifier thread keeps for reuse (per pool; a thread has two).  ncnn's
-    // own pool keeps everything and grew to 1.3 GB on the SD845; 0 keeps nothing
+    // own pool keeps everything and grew to 1.3 GB on the Snapdragon 845; 0 keeps nothing
     // (smallest, but 35% slower on phones).  Per Engine instance: every
     // allocator the instance creates uses this cap, so two Engines with
     // different caps do not affect each other.  QUESEL_OCR_POOL_CAP_MB overrides it
     // (process-wide, experiments).
     int pool_cap_mb = 8;
+    // --max-readers N: line readers kept loaded between images besides --rec; the least recently
+    // used ones are unloaded after an image and load again when a page needs them. Readers of
+    // every script a user ever met added up to 1 GB. 0 = keep all.
+    int max_readers = 8;
 
     // --fp32-models a,b: model directories (matched by their last path
     // component, e.g. "ocr-arabic") that run in fp32 even when fp16 is on.  For
@@ -549,11 +664,43 @@ std::string load_profile(const std::string& profile_path, const std::string& mod
 // CPU layout in sysfs (cpu_capacity, else cpuinfo_max_freq).  Rule, measured on
 // three phones with the fast and best profiles: when the slowest core has less
 // than half the capacity of the fastest (Snapdragon 865: 351 vs 1024), read
-// with one worker per big core on the big cores only (SD865 p50 177 -> 111 ms);
+// with one worker per big core on the big cores only (Snapdragon 865 p50 177 -> 111 ms);
 // otherwise use every core (Snapdragon 845, no cpu_capacity, frequency ratio 0.63:
 // 8 workers 190 ms vs 4 on big cores 225 ms; Snapdragon 662, 716 vs 1024:
 // 783 vs 1041 ms).  Returns a one-line description of what it chose.
 std::string apply_device_defaults(Options* opts);
+
+// Result of probe_cpu_layout: the median time of every candidate layout tried.
+struct LayoutTiming {
+    std::string name;      // e.g. "default", "pin", "pin,threads-1", "all-cores"
+    int threads = 0;
+    int rec_workers = 0;
+    bool big_cores = false;
+    bool pin_workers = false;
+    double median_ms = 0;  // median of the timed runs (both passes)
+};
+struct ProbeResult {
+    std::vector<LayoutTiming> layouts;  // in the order tried; layouts[0] is the default
+    std::string chosen;                 // name of the layout written to *opts
+};
+
+// First-launch self-probe for devices nobody measured.  Starts from
+// apply_device_defaults(), then times the engine on `page` (an ordinary BGR
+// screenshot, ideally one the app has just read) under a few CPU layouts that
+// follow from the sysfs topology: the default, recogniser workers pinned to the
+// fastest cores, one detector thread fewer, half the detector threads, and (on
+// big.LITTLE) every core.
+// Each layout gets its own Engine::init, one warm-up run and `rounds` timed
+// runs; all layouts are tried twice, forward then in reverse order, so thermal
+// drift does not favour one.  The fastest median is written to *opts (threads,
+// rec_workers, big_cores, pin_workers) only if it beats the default by at least
+// `min_gain` (fraction; 10 %: with the performance hint on, single-page medians of
+// the Tensor G4 layouts were within 8 % and a 7.7 % "win" was 12 % slower on a
+// real set); otherwise the default stays.  *opts must already hold
+// the profile.  Cost: about 2 x layouts x (init + (1 + rounds) runs); cache the
+// result per device and engine version.  Returns "" or an error message.
+std::string probe_cpu_layout(Options* opts, const cv::Mat& page, int rounds,
+                             ProbeResult* result, double min_gain = 0.10);
 
 // Byte order of a raw image buffer.  RGBA8888 is Android
 // Bitmap.Config.ARGB_8888 memory: bytes R,G,B,A.

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <deque>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -26,7 +27,7 @@ inline size_t pool_cap_from_mb(int cap_mb) {
 //
 // ncnn::UnlockedPoolAllocator keeps every freed block for reuse and never
 // gives memory back.  Line crops have many different widths, so each worker's
-// pool grew with every new size it saw (the SD845 reached 1.3-1.5 GB peak over a
+// pool grew with every new size it saw (the Snapdragon 845 reached 1.3-1.5 GB peak over a
 // few hundred pages with 8 workers).  This pool reuses a cached block when the
 // request is between `ratio` x and 1 x its size (same rule as ncnn with
 // size_compare_ratio 0.5), and frees the oldest cached blocks once the cache
@@ -118,6 +119,61 @@ private:
     size_t cached_ = 0;
     std::deque<std::pair<size_t, void*>> free_;  // oldest first
     std::vector<LiveBlock> live_;
+};
+
+// Buffer pool of a detector net. ncnn's own pool (Option::use_local_pool_allocator, used when an
+// extractor gets no allocator) never frees a block, and every image size leaves its own set:
+// after a few photos the photo detector held 300 MB. This one reuses blocks freely during a run
+// and shrink() then keeps at most `keep_bytes` of the most recently freed ones. Thread-safe.
+class DetectorPool : public ncnn::Allocator {
+public:
+    ~DetectorPool() override { shrink(0); }
+
+    void* fastMalloc(size_t size) override {
+        std::lock_guard<std::mutex> lk(m_);
+        size_t best = free_.size();
+        for (size_t i = 0; i < free_.size(); ++i) {
+            const size_t bs = free_[i].first;
+            if (bs >= size && size >= bs / 2 && (best == free_.size() || bs < free_[best].first)) best = i;
+        }
+        std::pair<size_t, void*> blk(size, nullptr);
+        if (best != free_.size()) {
+            blk = free_[best];
+            free_.erase(free_.begin() + static_cast<std::ptrdiff_t>(best));
+        } else {
+            blk.second = ncnn::fastMalloc(size);
+        }
+        if (blk.second) live_.push_back(blk);
+        return blk.second;
+    }
+
+    void fastFree(void* ptr) override {
+        if (!ptr) return;
+        std::lock_guard<std::mutex> lk(m_);
+        for (size_t i = live_.size(); i-- > 0;) {
+            if (live_[i].second != ptr) continue;
+            free_.push_back(live_[i]);
+            live_.erase(live_.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
+        ncnn::fastFree(ptr);  // not ours: should not happen
+    }
+
+    void shrink(size_t keep_bytes) {
+        std::lock_guard<std::mutex> lk(m_);
+        size_t total = 0;
+        for (const auto& b : free_) total += b.first;
+        while (total > keep_bytes && !free_.empty()) {
+            total -= free_.front().first;
+            ncnn::fastFree(free_.front().second);
+            free_.pop_front();
+        }
+    }
+
+private:
+    std::mutex m_;
+    std::deque<std::pair<size_t, void*>> free_;  // oldest first
+    std::vector<std::pair<size_t, void*>> live_;
 };
 
 // Frees the cached blocks of an engine allocator.  Every pool allocator the

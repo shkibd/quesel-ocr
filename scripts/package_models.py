@@ -51,10 +51,13 @@ def profile_dirs(src: str) -> dict[str, list[str]]:
         with open(os.path.join(pdir, name), encoding="utf-8") as f:
             for line in f:
                 parts = line.split("#", 1)[0].split()
-                if len(parts) >= 2 and os.path.isdir(os.path.join(src, parts[1])):
-                    used.setdefault(parts[1], [])
-                    if prof not in used[parts[1]]:
-                        used[parts[1]].append(prof)
+                if len(parts) < 2:
+                    continue
+                name = parts[1].split("=", 1)[-1]  # "--lang-rec vie=tess_vie" names tess_vie
+                if os.path.isdir(os.path.join(src, name)):
+                    used.setdefault(name, [])
+                    if prof not in used[name]:
+                        used[name].append(prof)
     return used
 
 
