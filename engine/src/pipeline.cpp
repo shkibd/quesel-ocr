@@ -211,6 +211,57 @@ std::string dominant_script(const std::string& s) {
     return std::string();
 }
 
+int letter_count(const std::string& s) {
+    int n = 0;
+    for (size_t i = 0; i < s.size();) {
+        const uint32_t cp = next_cp(s, &i);
+        // cp_script does not know the scripts that Tesseract reads.
+        n += cp_script(cp)[0] != '\0' || (cp >= 0x0530 && cp < 0x2000) || (cp >= 0x2C00 && cp < 0x3000);
+    }
+    return n;
+}
+
+// --revive-turned: is the reading of a turned crop so much surer than that of the crop as it was found that
+// the line was simply upside down? Then the filters look at it like at any first reading.
+bool turned_line(const Options& o, const RecOutcome& turned, double before) {
+    int n = 0;
+    for (size_t p = 0; p < turned.text.size();) {
+        const uint32_t cp = next_cp(turned.text, &p);
+        n += cp >= '0' && cp <= '9';
+    }
+    return o.revive_turned > 0.0 && static_cast<double>(turned.confidence) >= o.revive_turned &&
+           static_cast<double>(turned.confidence) >= before + 0.15 && n + letter_count(turned.text) >= 4;
+}
+
+// A row of icons (a status bar) reads as one letter over and over: "fAfAfAfAfAOXNE8:00".
+bool repeats_a_letter(const std::string& s) {
+    std::map<uint32_t, int> count;
+    int n = 0, most = 0;
+    for (size_t i = 0; i < s.size();) {
+        const uint32_t cp = next_cp(s, &i);
+        if (cp_script(cp)[0] == '\0') continue;
+        ++n;
+        most = std::max(most, ++count[cp]);
+    }
+    return n >= 6 && 20 * most >= 7 * n;
+}
+
+// The same with the signs that round and triangular icons are read as ("fō之①ff@淘①").
+bool icon_row(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const uint32_t cp = next_cp(s, &i);
+        if ((cp >= 0x2460 && cp <= 0x24FF) || (cp >= 0x25A0 && cp <= 0x25FF)) return true;
+    }
+    return repeats_a_letter(s);
+}
+
+// A reader that cannot write a script gives blanks for its letters, with a high confidence for
+// the digits and signs that are left ("+1 ()," for "UTC+1 (CET), лети").
+bool loses_letters(const std::string& alt, const std::string& cur) {
+    const int n = letter_count(cur);
+    return n >= 3 && 2 * letter_count(alt) < n;
+}
+
 // --page-prior-strong: the lines to show to the script's own reader before the page is taken for its script,
 // at most 3 of the most confident ones, cut to 10 line heights.
 std::vector<cv::Mat> prior_probe_crops(const std::vector<size_t>& jobs, const std::vector<cv::Mat>& crops,
@@ -394,8 +445,13 @@ std::string normalise_arabic_variants(const std::string& s, bool force = false,
         } else if (cp < 0x800) {
             out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
             out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        } else {
+        } else if (cp < 0x10000) {
             out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
             out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
             out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
         }
@@ -1326,6 +1382,7 @@ void apply_int8_model_dirs(Options* o) {
     for (auto& kv : o->flat_rec_dirs) kv.second = int8_model_dir(*o, kv.second);
     o->rec_ckb_dir = int8_model_dir(*o, o->rec_ckb_dir);
     o->rec_arabic_ext_dir = int8_model_dir(*o, o->rec_arabic_ext_dir);
+    o->latin_check_dir = int8_model_dir(*o, o->latin_check_dir);
     o->rec_arabic_numbers_dir = int8_model_dir(*o, o->rec_arabic_numbers_dir);
     o->script_cls_dir = int8_model_dir(*o, o->script_cls_dir);
     o->script_cls_new_dir = int8_model_dir(*o, o->script_cls_new_dir);
@@ -1658,6 +1715,7 @@ struct Engine::Impl {
         preflight_optional_dir(o.tta_orient_dir);
         preflight_optional_dir(o.rec_ckb_dir);
         preflight_optional_dir(o.rec_arabic_ext_dir);
+        preflight_optional_dir(o.latin_check_dir);
         preflight_optional_dir(o.rec_arabic_numbers_dir);
         for (const auto& kv : o.lang_rec_dirs) preflight_optional_dir(kv.second);
         for (const auto& kv : o.flat_rec_dirs) preflight_optional_dir(kv.second);
@@ -1791,13 +1849,34 @@ struct Engine::Impl {
             std::string (*fix)(const std::string&) = ug ? uyghur_spelling : ku ? sorani_spelling : fa ? persian_spelling : nullptr;
             const uint32_t zero = opts.ascii_digits || stray_arabic_page(texts) ? '0' : ku ? 0 : fa ? 0x6F0 : 0x660;
             if (!fix && !zero) return;
-            auto apply = [&](std::string* s) {
-                if (fix) *s = fix(*s);
-                if (zero) *s = eastern_digits(*s, zero);
+            // A Persian page may have Arabic lines: those keep the Arabic letters and digits. Lines that
+            // could be either follow the larger part.
+            int page = 0;
+            if (fa)
+                for (const std::string& t : texts) page += arabic_line(t);
+            int n_arabic = 0;
+            if (fa)
+                for (const std::string& t : texts) n_arabic += arabic_line(t) > 0;
+            auto apply = [&](std::string* s, bool arabic) {
+                if (arabic) *s = arabic_spelling(*s);
+                else if (fix) *s = fix(*s);
+                if (zero) *s = eastern_digits(*s, arabic && zero == 0x6F0 ? 0x660 : zero);
             };
             for (TextLine& l : res.lines) {
-                apply(&l.text);
-                for (Word& w : l.words) apply(&w.text);
+                const int own = n_arabic >= 3 ? arabic_line(l.text) : -1;
+                const bool arabic = own > 0 || (own == 0 && page > 0);
+                apply(&l.text, arabic);
+                for (Word& w : l.words) apply(&w.text, arabic);
+            }
+        };
+        // --script-check: one script per word where the readers mixed look-alike letters.
+        auto fix_look_alikes = [&]() {
+            if (opts.script_check <= 0.0 || !word_table.loaded()) return;
+            int foreign = 0;
+            for (const TextLine& l : res.lines) foreign += foreign_only_letters(l.text);
+            for (TextLine& l : res.lines) {
+                l.text = one_script_words(word_table, l.text, foreign >= 4);
+                for (Word& w : l.words) w.text = one_script_words(word_table, w.text, foreign >= 4);
             }
         };
         // Optional reader dirs load at most once per Engine; on failure the
@@ -2078,7 +2157,7 @@ struct Engine::Impl {
             if (boxes[i].curved && !boxes[i].poly.empty()) {
                 cv::Mat ccrop;
                 CurvedStrip cmap;
-                if (make_curved_strip(bgr, boxes[i].poly, boxes[i].pts, opts.crop_margin,
+                if (make_curved_strip(bgr, boxes[i].poly, boxes[i].pts, opts.crop_margin, opts.det_curved_bend,
                                       &ccrop, &cmap)) {
                     crops[i] = ccrop;
                     curved_strip[i] = cmap;
@@ -2175,6 +2254,7 @@ struct Engine::Impl {
                 RecOutcome cascade_out1;
                 RecOutcome cascade_out2;
                 bool cascade_used = false;
+                bool readers_agree = false;  // first and second reading have the same letters
                 bool tta_selected = false;
                 int tta_skip = 0;
                 bool tta_reread = false;
@@ -2423,6 +2503,12 @@ struct Engine::Impl {
             }
 
             bool new_script_page = false;
+            int new_page_class = -1;  // the new script of a good part of the page's lines
+            // Icons look like Burmese, Korean or kana letters to the classifier: with --line-route a crop
+            // that is about as high as wide says nothing about the script on a page with more lines.
+            auto icon_like = [&](size_t i) {
+                return opts.line_route > 0.0 && jobs.size() > 3 && 2 * crops[i].cols < 3 * crops[i].rows;
+            };
             bool japanese_page = false;
             int kana_conf_count = 0;
             int nonbase_conf = 0;
@@ -2432,6 +2518,8 @@ struct Engine::Impl {
             double post_ms = 0.0;
             if (has_cls) {
                 const auto post0 = Clock::now();
+                // With --line-route a few foreign lines are read one by one: icons and single
+                // lines do not decide how the whole page is read.
                 // New scripts: page-level evidence over the new-script classifier.
                 if (has_cls_new) {
                     // --new-script-base-veto: a line the base reader reads confidently is
@@ -2443,9 +2531,12 @@ struct Engine::Impl {
                                static_cast<double>(b.confidence) >= opts.new_script_base_veto;
                     };
                     std::map<int, int> n_conf;
+                    std::vector<std::pair<size_t, ScriptPrediction>> moved;
+                    int n_new = 0;
                     for (size_t i : jobs) {
                         const int t = p3[i].top1;
                         if (base_vetoes(i)) continue;
+                        if (icon_like(i)) continue;
                         if (t >= 0 && t < static_cast<int>(new_map.size()) && new_map[t] >= 0 &&
                             static_cast<double>(p3[i].p1) >=
                                 std::max(opts.cls_new_thresh, opts.cls_new_page_thresh))
@@ -2473,6 +2564,7 @@ struct Engine::Impl {
                         if (!page_evidence_sufficient(n, static_cast<int>(jobs.size()), 2,
                                                       opts.cls_new_page_share))
                             continue;
+                        moved.push_back({i, preds[i]});
                         ScriptPrediction q = preds[i];
                         q.probs.assign(num_classes, 0.f);
                         q.probs[c] = p3[i].p1;
@@ -2482,7 +2574,56 @@ struct Engine::Impl {
                         q.top1 = c;
                         q.p1 = p3[i].p1;
                         preds[i] = std::move(q);
-                        new_script_page = true;
+                        ++n_new;
+                    }
+                    // A few such lines on a page the base reader reads well are left to --line-route.
+                    new_script_page = n_new > 0 && (opts.line_route <= 0.0 || 5 * n_new >= static_cast<int>(jobs.size()));
+                    if (new_script_page && opts.line_route > 0.0)
+                        for (const auto& kv : n_conf)
+                            if (kv.second >= 3 && 4 * kv.second >= static_cast<int>(jobs.size()) &&
+                                (new_page_class < 0 || kv.second > n_conf[new_page_class]))
+                                new_page_class = kv.first;
+                    // Joined handwriting looks like Sinhala: the script's own reader has to be sure of its
+                    // letters on the clearest lines, else every line keeps its old class.
+                    if (new_page_class >= 0) {
+                        const std::string pdir = reader_dir_for(classes[static_cast<size_t>(new_page_class)]);
+                        const std::vector<cv::Mat> pc = prior_probe_crops(jobs, crops, preds, new_page_class);
+                        std::vector<RecOutcome> pout(pc.size());
+                        std::atomic<bool> pfail{pdir == opts.rec_dir || !ensure_opt(pdir)};
+                        for (size_t k = 0; k < pc.size() && !pfail; ++k) {
+                            std::string pe;
+                            if (!sched->submit_reader(
+                                    pdir, reader_threads(pdir), pc[k],
+                                    [&, k](const RecOutcome& oc, const std::string&, bool ok) {
+                                        if (ok) pout[k] = oc;
+                                        else pfail = true;
+                                    },
+                                    &pe))
+                                pfail = true;
+                        }
+                        sched->wait_idle();
+                        double conf = 0.0;
+                        for (const RecOutcome& o : pout) conf += o.ok ? static_cast<double>(o.confidence) : 0.0;
+                        // Display fonts of the script read badly too; the classifier is surer of them than
+                        // of handwriting.
+                        double sure = 0.0;
+                        for (const auto& m : moved) sure += static_cast<double>(preds[m.first].p1);
+                        const double need =
+                            2 * moved.size() >= jobs.size() && sure >= 0.9 * static_cast<double>(moved.size()) ? 0.2 : 0.5;
+                        if (std::getenv("QUESEL_OCR_DEBUG_CLS")) {
+                            std::fprintf(stderr, "cls new page %s: probes %zu mean conf %.3f, lines",
+                                         classes[static_cast<size_t>(new_page_class)].c_str(), pout.size(),
+                                         conf / std::max<double>(1.0, static_cast<double>(pout.size())));
+                            for (const auto& m : moved) std::fprintf(stderr, " %.2f", static_cast<double>(preds[m.first].p1));
+                            std::fprintf(stderr, " of %zu\n", jobs.size());
+                        }
+                        if (!pfail && !pc.empty() &&
+                            (conf < need * static_cast<double>(pout.size()) ||
+                             !prior_probe_confirms(pout, classes[static_cast<size_t>(new_page_class)]))) {
+                            for (const auto& m : moved) preds[m.first] = m.second;
+                            new_page_class = -1;
+                            new_script_page = false;
+                        }
                     }
                 }
                 // Page context smoothing.
@@ -2604,7 +2745,8 @@ struct Engine::Impl {
                         std::vector<std::pair<float, size_t>> kl;
                         for (size_t i : jobs) {
                             const float k = kana_evidence(final_preds[i], kana_idx, kana_whole[i]);
-                            if (k >= opts.cls_kana_page_thresh) kl.push_back({k, i});
+                            if (k >= opts.cls_kana_page_thresh && (cjk_frac >= 0.1 || !icon_like(i)))
+                                kl.push_back({k, i});
                         }
                         std::sort(kl.begin(), kl.end(),
                                   [](const auto& a, const auto& b) {
@@ -2660,14 +2802,16 @@ struct Engine::Impl {
                             if (!chain_err.empty()) return chain_err;
                         }
                         bool has_kana = false;
+                        // One kana letter on a page without Chinese characters is a sign or an icon.
+                        const int need = opts.line_route > 0.0 && jobs.size() > 3 && cjk_frac < 0.1 ? 2 : 1;
                         for (const RecOutcome& oc : kout) {
                             if (!oc.ok) continue;
-                            for (size_t q = 0; q < oc.text.size() && !has_kana;) {
+                            int kana = 0;
+                            for (size_t q = 0; q < oc.text.size();) {
                                 const uint32_t cp = next_cp(oc.text, &q);
-                                if (cp >= 0x3041 && cp <= 0x30FF && cp != 0x30FB)
-                                    has_kana = true;
+                                kana += cp >= 0x3041 && cp <= 0x30FF && cp != 0x30FB;
                             }
-                            if (has_kana) break;
+                            if (kana >= need) has_kana = true;
                         }
                         if (!kfail.load() && !has_kana) japanese_page = false;
                     }
@@ -2781,11 +2925,12 @@ struct Engine::Impl {
                         }
                     }
                 }
+                if (prior_idx < 0) prior_idx = new_page_class;
                 base_unreadable = new_script_page || prior_idx >= 0;
                 if (opts.cls_fastpath_thresh > 0.f) {
                     for (size_t i : jobs) {
                         const ScriptPrediction& p = final_preds[i];
-                        if (p.top1 < 0 || p.top1 >= num_classes) continue;
+                        if (p.top1 < 0 || p.top1 >= num_classes || icon_like(i)) continue;
                         const std::string& cn = classes[p.top1];
                         const bool base_readable =
                             cn == "latin" || cn == "han" || cn == "kana" ||
@@ -2801,7 +2946,8 @@ struct Engine::Impl {
                     }
                     if (page_evidence_sufficient(nonbase_conf,
                                                  static_cast<int>(jobs.size()), 1,
-                                                 opts.cls_fastpath_share))
+                                                 opts.line_route > 0.0 ? std::max(0.2, opts.cls_fastpath_share)
+                                                                       : opts.cls_fastpath_share))
                         base_unreadable = true;
                 }
                 base_page = !japanese_page && !base_unreadable &&
@@ -2827,6 +2973,33 @@ struct Engine::Impl {
                 cls_wall = elapsed_ms(cls_start, done_tp);
             }
             res.stages.cls_ms = cls_wall + post_ms;
+
+            // A line that the base reader reads as known Latin words is Latin, whatever the
+            // classifier makes of its letter shapes ("Scottish Pub" in blackletter as Lao).
+            if (has_cls && (opts.script_check > 0.0 || opts.line_route > 0.0) && word_table.loaded()) {
+                const auto lat = std::find(classes.begin(), classes.end(), "latin");
+                for (size_t i : jobs) {
+                    ScriptPrediction& p = final_preds[i];
+                    if (lat == classes.end() || p.top1 < 0 || p.top1 >= num_classes) continue;
+                    const std::string& cn = classes[static_cast<size_t>(p.top1)];
+                    // Cyrillic and Greek look-alikes are left to --script-check.
+                    if (cn == "latin" || cn == "han" || cn == "kana" || cn == "han_kana" || cn == "other_symbol" ||
+                        cn == "cyrillic" || cn == "greek")
+                        continue;
+                    const RecOutcome& b = base_by_box[i];
+                    if (!b.ok || b.confidence < 0.7f || dominant_script(b.text) != "latin") continue;
+                    const WordEvidence e = word_evidence(word_table, b.text);
+                    // Look-alike letters of Armenian or Gujarati make short "words" too.
+                    const bool all_words = p.p1 < 0.9f && e.known >= 0.8 && e.longest >= 5;
+                    const bool some_words =
+                        p.p1 < 0.7f && p.top1 != prior_idx && b.confidence >= 0.8f && e.known >= 0.3 && e.longest >= 3;
+                    if (!all_words && !some_words) continue;
+                    p.top2 = p.top1;
+                    p.p2 = 0.f;
+                    p.top1 = static_cast<int>(lat - classes.begin());
+                    p.p1 = 1.f;
+                }
+            }
 
             // --ar-crop-pad-y/x: give the Arabic/Sorani readers a larger crop.
             // The route is known from the script classifier before the per-line
@@ -2906,8 +3079,14 @@ struct Engine::Impl {
                 std::find(tta_kinds.begin(), tta_kinds.end(), TtaKind::Rot180) !=
                     tta_kinds.end();
 
+            auto script_index = [&](const char* name) {
+                const auto it = std::find(classes.begin(), classes.end(), name);
+                return it == classes.end() ? -1 : static_cast<int>(it - classes.begin());
+            };
             std::function<void(size_t)> finish_routing;
             std::function<void(size_t)> start_route_by_text_stage;
+            std::function<void(size_t)> start_script_check_stage;
+            std::function<void(size_t)> start_latin_check_stage;
             std::function<void(size_t)> start_cascade_stage;
             std::function<void(size_t)> start_cascade_combine;
             std::function<void(size_t)> start_tta_stage;
@@ -2915,6 +3094,7 @@ struct Engine::Impl {
             std::function<void(size_t)> start_tta_combine;
             std::function<void(size_t)> start_dual_stage;
 
+            const bool script_checks = opts.script_check > 0.0;
             finish_routing = [&](size_t i) {
                 LineState& st = *ls[i];
                 {
@@ -2929,9 +3109,32 @@ struct Engine::Impl {
                                           cands[0].cls_idx)])
                                     : opts.rec_dir;
                             st.routed = st.reader_dir != opts.rec_dir;
+                            // Joined handwriting taken for a foreign script: its reader finds nothing sure
+                            // where the base reader does.
+                            const RecOutcome& base = base_by_box[i];
+                            // A blank reading loses to a sure one ("3" on a page in Arabic).
+                            const bool blank = (!st.by_box.ok || text_is_blank(st.by_box.text)) && base.confidence >= 0.8f;
+                            if (script_checks && st.routed && base.ok && !text_is_blank(base.text) &&
+                                (blank ||
+                                 (cands[0].cls_idx != prior_idx && final_preds[i].p1 < 0.95f && st.by_box.confidence < 0.7f &&
+                                  base.confidence >= st.by_box.confidence + 0.1f &&
+                                  !dominant_script(base.text).empty()))) {
+                                st.by_box = base;
+                                st.reader_dir = opts.rec_dir;
+                                st.routed = false;
+                            }
+                            if (std::getenv("QUESEL_OCR_DEBUG_CHECK"))
+                                std::fprintf(stderr, "cand box=%zu only %s '%s' %.3f\n", i, st.reader_dir.c_str(),
+                                             st.by_box.text.c_str(), static_cast<double>(st.by_box.confidence));
                         } else {
                             int best = 0;
                             double best_score = -1.0;
+                            auto lost = [&](const RecOutcome& oc) {
+                                if (loses_letters(oc.text, base_by_box[i].text)) return true;
+                                return std::any_of(cands.begin(), cands.end(), [&](const CandState& c) {
+                                    return c.oc.ok && c.oc.confidence >= 0.5f && loses_letters(oc.text, c.oc.text);
+                                });
+                            };
                             for (size_t k = 0; k < cands.size(); ++k) {
                                 const RecOutcome& oc = cands[k].oc;
                                 if (!oc.ok || text_is_blank(oc.text)) {
@@ -2944,8 +3147,11 @@ struct Engine::Impl {
                                 const std::string& cname =
                                     classes[static_cast<size_t>(cands[k].cls_idx)];
                                 const double share = script_share(oc.text, cname);
-                                const double score = static_cast<double>(oc.confidence) *
-                                                     (0.05 + 0.95 * share);
+                                double score = static_cast<double>(oc.confidence) * (0.05 + 0.95 * share);
+                                if (script_checks && lost(oc)) score *= 0.5;
+                                if (std::getenv("QUESEL_OCR_DEBUG_CHECK"))
+                                    std::fprintf(stderr, "cand box=%zu %s '%s' %.3f score %.3f\n", i, cname.c_str(),
+                                                 oc.text.c_str(), static_cast<double>(oc.confidence), score);
                                 if (score > best_score) {
                                     best_score = score;
                                     best = static_cast<int>(k);
@@ -2959,6 +3165,14 @@ struct Engine::Impl {
                                     : opts.rec_dir;
                             st.routed = st.reader_dir != opts.rec_dir;
                         }
+                        // The reader gave blanks for letters that the base reader saw.
+                        if (script_checks && st.reader_dir != opts.rec_dir && base_by_box[i].ok &&
+                            st.reader_dir == reader_dir_for("latin") &&
+                            loses_letters(st.by_box.text, base_by_box[i].text)) {
+                            st.by_box = base_by_box[i];
+                            st.reader_dir = opts.rec_dir;
+                            st.routed = false;
+                        }
                     }
                 }
                 start_route_by_text_stage(i);
@@ -2966,10 +3180,11 @@ struct Engine::Impl {
 
             start_route_by_text_stage = [&](size_t i) {
                 if (!opts.route_by_text) {
-                    start_cascade_stage(i);
+                    start_script_check_stage(i);
                     return;
                 }
                 std::string target;
+                float at_least = 0.0f;
                 {
                     std::lock_guard<std::mutex> g(ls[i]->m);
                     LineState& st = *ls[i];
@@ -2989,6 +3204,13 @@ struct Engine::Impl {
                                     own = true;
                                     break;
                                 }
+                            }
+                            // Latin handwriting taken for Cyrillic: a stray look-alike letter ("ewenЍt") does
+                            // not make the line Cyrillic. The Latin reader has to be as sure.
+                            if (own && script_checks && (dc->second == "cyrillic" || dc->second == "greek") &&
+                                st.by_box.confidence < 0.9f && dominant_script(st.by_box.text) == "latin") {
+                                own = false;
+                                at_least = st.by_box.confidence;
                             }
                             if (!own) {
                                 const std::string cls = dominant_script(st.by_box.text);
@@ -3010,33 +3232,259 @@ struct Engine::Impl {
                         }
                     }
                 }
+                // Joined Latin handwriting gets an odd class (han, kana) and stays with the base reader; the
+                // Latin reader is better at it.
+                if (target.empty() && script_checks && has_cls && !base_page) {
+                    std::lock_guard<std::mutex> g(ls[i]->m);
+                    const LineState& st = *ls[i];
+                    const std::string dir = reader_dir_for("latin");
+                    const int t1 = final_preds[i].top1;
+                    if (st.reader_dir == opts.rec_dir && dir != opts.rec_dir && st.by_box.ok &&
+                        st.by_box.confidence < 0.9f && t1 >= 0 && t1 < num_classes &&
+                        classes[static_cast<size_t>(t1)] != "latin" && letter_count(st.by_box.text) >= 4 &&
+                        dominant_script(st.by_box.text) == "latin") {
+                        target = dir;
+                        at_least = st.by_box.confidence;
+                    }
+                }
                 // Missing optional reader: leave the current reading untouched.
                 if (!target.empty() && !ensure_opt(target)) target.clear();
                 if (target.empty()) {
-                    start_cascade_stage(i);
+                    start_script_check_stage(i);
                     return;
                 }
                 std::string e;
                 if (!sched->submit_reader(
                         target, reader_threads(target), crops[i],
-                        [&, i, target](const RecOutcome& oc, const std::string& jerr,
-                                       bool ok) {
+                        [&, i, target, at_least](const RecOutcome& oc, const std::string& jerr,
+                                                 bool ok) {
                             if (!ok) {
                                 set_error("recogniser " + target + ": " + jerr);
                                 return;
                             }
                             {
                                 std::lock_guard<std::mutex> g(ls[i]->m);
-                                if (oc.ok && !text_is_blank(oc.text)) {
+                                if (oc.ok && !text_is_blank(oc.text) && oc.confidence >= at_least) {
                                     ls[i]->by_box = oc;
                                     ls[i]->reader_dir = target;
                                 }
                             }
-                            start_cascade_stage(i);
+                            start_script_check_stage(i);
                         },
                         &e)) {
                     set_error("recogniser " + target + ": " + e);
                     return;
+                }
+            };
+
+            struct LatinFacts {
+                std::vector<uint32_t> letters;
+                std::string signs;       // digits and signs, without spaces
+                int spaces = 0;
+                bool other = false;      // a letter of another script
+                int accents = 0;         // accented letters
+                bool accent = false;
+                bool odd_case = false;   // "iSTANBUL": a small letter before two capitals
+                bool capitals = false;   // less than a quarter small letters
+            };
+            auto latin_facts = [&](const std::string& t) {
+                LatinFacts f;
+                int after_small = -1;  // capitals since the last small letter
+                int small = 0;
+                for (size_t p = 0; p < t.size();) {
+                    const size_t from = p;
+                    const uint32_t cp = next_cp(t, &p);
+                    const char* cs = cp_script(cp);
+                    small += cp >= 'a' && cp <= 'z';
+                    if (cp >= 'a' && cp <= 'z')
+                        after_small = 0;
+                    else if (cp >= 'A' && cp <= 'Z' && after_small >= 0)
+                        f.odd_case = f.odd_case || ++after_small == 2;
+                    else
+                        after_small = -1;
+                    if (std::strcmp(cs, "latin") == 0) {
+                        f.letters.push_back(cp);
+                        f.accents += cp >= 0x80;
+                        f.accent = f.accents > 0;
+                    } else if (cs[0] != '\0') {
+                        f.other = true;
+                    } else if (cp == ' ') {
+                        ++f.spaces;
+                    } else {
+                        f.signs.append(t, from, p - from);
+                    }
+                }
+                f.capitals = 4 * small < static_cast<int>(f.letters.size());
+                return f;
+            };
+
+            // --script-check: Cyrillic and Greek capitals against their Latin look-alikes.
+            const int check_latin = script_index("latin");
+            const int check_scripts[2] = {script_index("cyrillic"), script_index("greek")};
+            // Whether the reading `alt` in script a beats `cur` in script c.
+            auto check_prefers = [&](size_t i, const RecOutcome& alt, int a, const RecOutcome& cur, int c) {
+                double sa = 0.0, sc = 0.0;
+                if (!alt.ok || !word_line_score(word_table, alt.text, opts.word_space_oov, &sa)) return false;
+                if (!cur.ok || !word_line_score(word_table, cur.text, opts.word_space_oov, &sc)) return true;
+                const std::vector<float>& p = final_preds[i].probs;
+                auto prob = [&](int k) { return std::max(0.02, static_cast<double>(p[static_cast<size_t>(k)])); };
+                const double gain = sa - sc + opts.script_check_weight * std::log(prob(a) / prob(c)) +
+                                    4.0 * (static_cast<double>(alt.confidence) - static_cast<double>(cur.confidence));
+                if (std::getenv("QUESEL_OCR_DEBUG_CHECK"))
+                    std::fprintf(stderr, "check box=%zu '%s' %.3f words %.1f p %.2f -> '%s' %.3f words %.1f p %.2f gain %.1f\n",
+                                 i, cur.text.c_str(), static_cast<double>(cur.confidence), sc, prob(c), alt.text.c_str(),
+                                 static_cast<double>(alt.confidence), sa, prob(a), gain);
+                // "OPO" is a word in no script: a few letters alone do not make a line foreign to its page.
+                const bool short_foreign = a != check_latin && a != prior_idx && letter_count(alt.text) < 5;
+                if (gain > (short_foreign ? 4.0 : 0.0)) return true;
+                // Several unknown words ("Випічка") cost a right reading more than one long wrong word.
+                return a != check_latin && !short_foreign && alt.confidence >= 0.9f &&
+                       alt.confidence >= cur.confidence + 0.1f && prob(a) > prob(c) &&
+                       word_evidence(word_table, cur.text).known < 0.5;
+            };
+            // Mixed letters ("VIШІ") that one_script_words cannot repair: no real word.
+            auto mixes_scripts = [&](const std::string& text) {
+                const std::string t = one_script_words(word_table, text, true);
+                bool latin = false, other = false;
+                for (size_t p = 0; p < t.size();) {
+                    const uint32_t cp = next_cp(t, &p);
+                    const char* cs = cp_script(cp);
+                    if (cp == ' ') latin = other = false;
+                    latin |= std::strcmp(cs, "latin") == 0;
+                    other |= std::strcmp(cs, "cyrillic") == 0 || std::strcmp(cs, "greek") == 0;
+                    if (latin && other) return true;
+                }
+                return false;
+            };
+            // A line that looks Greek without a known word ("Απτεκα") may be Cyrillic: known words decide.
+            auto start_cyrillic_try = [&](size_t i) {
+                const std::string dir = check_scripts[0] >= 0 ? reader_dir_for("cyrillic") : opts.rec_dir;
+                std::string e;
+                if (dir == opts.rec_dir || !ensure_opt(dir) ||
+                    !sched->submit_reader(
+                        dir, reader_threads(dir), crops[i],
+                        [&, i, dir](const RecOutcome& oc, const std::string&, bool ok) {
+                            if (!ok) {
+                                mark_optional_missing(dir);
+                                add_missing(dir);
+                            } else if (oc.ok && oc.confidence >= 0.5f && dominant_script(oc.text) == "cyrillic" &&
+                                       word_evidence(word_table, oc.text).known >= 0.5) {
+                                std::lock_guard<std::mutex> g(ls[i]->m);
+                                ls[i]->by_box = oc;
+                                ls[i]->reader_dir = dir;
+                                ls[i]->routed = true;
+                            }
+                            start_cascade_stage(i);
+                        },
+                        &e))
+                    start_cascade_stage(i);
+            };
+            start_script_check_stage = [&](size_t i) {
+                std::string dir;
+                int cls = -1, from = check_latin;
+                if (opts.script_check > 0.0 && word_table.loaded() && check_latin >= 0 &&
+                    static_cast<int>(final_preds[i].probs.size()) == num_classes) {
+                    std::lock_guard<std::mutex> g(ls[i]->m);
+                    LineState& st = *ls[i];
+                    const std::string script = st.by_box.ok ? dominant_script(st.by_box.text) : std::string();
+                    for (int k : check_scripts) {
+                        if (k < 0) continue;
+                        const std::string& name = classes[static_cast<size_t>(k)];
+                        const std::string d = reader_dir_for(name);
+                        if (d == opts.rec_dir) continue;
+                        const RecOutcome& base = base_by_box[i];
+                        if (st.reader_dir == d) {
+                            // Languages without words in the table (Kazakh, Mongolian) make every
+                            // reading unknown: only real Latin words take a line back.
+                            const double known = word_evidence(word_table, st.by_box.text).known;
+                            if (script == name && dominant_script(base.text) == "latin" && known < 0.6 &&
+                                word_evidence(word_table, base.text).known >= std::max(0.5, known + 0.2) &&
+                                check_prefers(i, base, check_latin, st.by_box, k)) {
+                                st.by_box = base;
+                                st.reader_dir = opts.rec_dir;
+                                st.routed = false;
+                            }
+                            cls = -1;
+                            // The classifier mixes up Greek and Cyrillic display fonts ("Απτεκα" for
+                            // "Аптека"): a Greek line without known words is read by the Cyrillic reader too.
+                            // Joined Latin handwriting looks like Cyrillic: a weak reading without known words
+                            // is compared with the Latin reader's.
+                            const bool weak = st.by_box.confidence < 0.85f && known < 0.3;
+                            const int other = k == check_scripts[1] ? check_scripts[0] : weak ? check_latin : -1;
+                            if (st.reader_dir == d && (script == name || (weak && script == "latin")) && known < 0.5 &&
+                                k != prior_idx && other >= 0 && letter_count(st.by_box.text) >= 3) {
+                                const std::string od = reader_dir_for(classes[static_cast<size_t>(other)]);
+                                if (od != opts.rec_dir && od != d) {
+                                    cls = other;
+                                    from = script == name ? k : check_latin;
+                                    dir = od;
+                                }
+                            }
+                            break;
+                        }
+                        const double p = static_cast<double>(final_preds[i].probs[static_cast<size_t>(k)]);
+                        if ((st.reader_dir != opts.rec_dir && st.reader_dir != reader_dir_for("latin")) ||
+                            script != "latin" || p < (k == prior_idx ? 0.3 : 1.0) * opts.script_check)
+                            continue;
+                        if (cls >= 0 && p <= static_cast<double>(final_preds[i].probs[static_cast<size_t>(cls)])) continue;
+                        // One or two letters on a page in another script are icons ("О" for a round one).
+                        if (k != prior_idx && letter_count(st.by_box.text) < 3) continue;
+                        const WordEvidence e = word_evidence(word_table, st.by_box.text);
+                        if (e.known >= 0.6 && e.longest >= 5) continue;
+                        if (k != prior_idx) {
+                            // Small letters show the script better than capitals do ("Home", "Note"), and a
+                            // page with many lines is a screen: only clear cases there.
+                            const LatinFacts f = latin_facts(st.by_box.text);
+                            if (!f.capitals && e.known >= 0.6 && e.longest >= 3) continue;
+                            if (opts.latin_check_lines > 0 && static_cast<int>(boxes.size()) > opts.latin_check_lines &&
+                                (p < 0.3 || (!f.capitals && st.by_box.confidence >= 0.95f)))
+                                continue;
+                            if (st.by_box.confidence < 0.7f && icon_row(st.by_box.text)) continue;
+                        }
+                        cls = k;
+                        dir = d;
+                    }
+                }
+                if (cls < 0 || !ensure_opt(dir)) {
+                    start_cascade_stage(i);
+                    return;
+                }
+                if (std::getenv("QUESEL_OCR_DEBUG_CHECK"))
+                    std::fprintf(stderr, "script box=%zu %dx%d %s p %.2f '%s' %.3f\n", i, crops[i].cols, crops[i].rows,
+                                 classes[static_cast<size_t>(cls)].c_str(),
+                                 static_cast<double>(final_preds[i].probs[static_cast<size_t>(cls)]),
+                                 ls[i]->by_box.text.c_str(), static_cast<double>(ls[i]->by_box.confidence));
+                std::string e;
+                if (!sched->submit_reader(
+                        dir, reader_threads(dir), crops[i],
+                        [&, i, dir, cls, from](const RecOutcome& oc, const std::string&, bool ok) {
+                            bool greek_guess = false;
+                            if (!ok) {
+                                mark_optional_missing(dir);
+                                add_missing(dir);
+                            } else {
+                                std::lock_guard<std::mutex> g(ls[i]->m);
+                                LineState& st = *ls[i];
+                                const bool own = oc.ok && dominant_script(oc.text) == classes[static_cast<size_t>(cls)];
+                                greek_guess = own && cls == check_scripts[1] && cls != prior_idx && from == check_latin &&
+                                              letter_count(oc.text) >= 4 && word_evidence(word_table, oc.text).known < 0.5;
+                                if (own && (cls == check_latin || !mixes_scripts(oc.text)) &&
+                                    oc.confidence >= 0.5f && check_prefers(i, oc, cls, st.by_box, from) &&
+                                    (cls == prior_idx || word_evidence(word_table, oc.text).known >= 0.5 ||
+                                     ((from == check_latin || cls == check_latin) &&
+                                      oc.confidence >= st.by_box.confidence))) {
+                                    st.by_box = oc;
+                                    st.reader_dir = dir;
+                                    st.routed = true;
+                                }
+                            }
+                            if (greek_guess) start_cyrillic_try(i);
+                            else start_cascade_stage(i);
+                        },
+                        &e)) {
+                    mark_optional_missing(dir);
+                    add_missing(dir);
+                    start_cascade_stage(i);
                 }
             };
 
@@ -3080,7 +3528,7 @@ struct Engine::Impl {
                     }
                 }
                 if (!selected) {
-                    start_tta_stage(i);
+                    start_latin_check_stage(i);
                     return;
                 }
                 // A cascade reader that cannot load is skipped (as if
@@ -3095,7 +3543,7 @@ struct Engine::Impl {
                         std::lock_guard<std::mutex> g(ls[i]->m);
                         ls[i]->cascade_selected = false;
                     }
-                    start_tta_stage(i);
+                    start_latin_check_stage(i);
                     return;
                 }
                 const bool same_dir =
@@ -3114,7 +3562,7 @@ struct Engine::Impl {
                     no_jobs = st.cascade_pending == 0;
                 }
                 if (no_jobs) {
-                    start_tta_stage(i);
+                    start_latin_check_stage(i);
                     return;
                 }
                 auto submit_one = [&](const std::string& dir, bool is1) -> bool {
@@ -3200,21 +3648,22 @@ struct Engine::Impl {
                     double top_conf = static_cast<double>(st.by_box.confidence);
                     if (st.cascade_has1) {
                         const RecOutcome& alt = st.cascade_out1;
-                        if (opts.cascade_always ||
-                            alt.confidence > st.by_box.confidence) {
+                        st.readers_agree |= opts.revive_agree && word_table.loaded() && alt.ok && st.by_box.ok &&
+                                            same_letters(word_table, alt.text, st.by_box.text);
+                        const bool lost = loses_letters(alt.text, st.by_box.text);
+                        if (!lost && (opts.cascade_always || alt.confidence > st.by_box.confidence)) {
                             st.by_box = alt;
                             st.reader_dir = opts.cascade_rec_dir;
                             st.routed = false;
                             st.cascade_used = true;
                             cascade_used[i] = 1;
                         }
-                        top_conf =
-                            std::max(top_conf, static_cast<double>(alt.confidence));
+                        if (!lost) top_conf = std::max(top_conf, static_cast<double>(alt.confidence));
                     }
                     if (st.cascade_has2) {
                         const RecOutcome& alt2 = st.cascade_out2;
-                        if (static_cast<double>(alt2.confidence) >
-                            top_conf + opts.cascade2_margin) {
+                        if (static_cast<double>(alt2.confidence) > top_conf + opts.cascade2_margin &&
+                            !loses_letters(alt2.text, st.by_box.text)) {
                             bool allow = true;
                             if (!opts.cascade2_revive) {
                                 allow = line_passes_filters(opts, st.by_box.text,
@@ -3231,7 +3680,132 @@ struct Engine::Impl {
                         }
                     }
                 }
-                start_tta_stage(i);
+                start_latin_check_stage(i);
+            };
+
+            // --latin-check: the Latin reader knows accented capitals of display fonts, the base
+            // reader does not ("ŁODZ" for "ŁÓDŹ").
+            const std::string check_latin_dir =
+                opts.latin_check_dir.empty() ? reader_dir_for("latin") : opts.latin_check_dir;
+            auto latin_check_wanted = [&](const LineState& st, const cv::Mat& crop) {
+                if (opts.latin_check <= 0.0 || !word_table.loaded() || check_latin_dir == opts.rec_dir ||
+                    st.reader_dir == check_latin_dir || !st.by_box.ok ||
+                    (st.reader_dir != opts.rec_dir && st.reader_dir != reader_dir_for("latin") &&
+                     st.reader_dir != opts.cascade_rec_dir))
+                    return false;
+                const LatinFacts f = latin_facts(st.by_box.text);
+                if (f.other) return false;
+                const double conf = static_cast<double>(st.by_box.confidence);
+                if (conf < opts.min_conf && icon_row(st.by_box.text)) return false;
+                // One or two letters are mostly icons, but not in a large and wide box ("a6" for "ŻÓŁĆ").
+                if (f.letters.size() < 3)
+                    return conf < opts.min_conf && crop.rows >= 40 && 2 * crop.cols >= 3 * crop.rows;
+                // A page with many lines is a screen or a document in an ordinary font: only unsure
+                // lines there, and no scraps of icons.
+                if (opts.latin_check_lines > 0 && static_cast<int>(boxes.size()) > opts.latin_check_lines)
+                    return conf < opts.latin_check && conf >= 0.5 && f.letters.size() >= 4 &&
+                           word_evidence(word_table, st.by_box.text).plausible < 0.6;
+                if (conf < opts.latin_check) return true;
+                if ((f.accent || f.odd_case) && conf < (f.capitals || f.odd_case ? opts.latin_check_accent : 0.95)) return true;
+                // Capitals lose their accents ("GDANSK") without a drop in confidence.
+                if (f.capitals && f.signs.empty() && conf < opts.latin_check_accent &&
+                    !all_common_words(word_table, st.by_box.text))
+                    return true;
+                return conf < std::min(0.98, opts.latin_check_accent) &&
+                       word_evidence(word_table, st.by_box.text).plausible < 0.6;
+            };
+            auto accent_next_to_digit = [](const std::string& t) {
+                bool accent = false, digit = false;
+                for (size_t p = 0; p < t.size();) {
+                    const uint32_t cp = next_cp(t, &p);
+                    if (cp == ' ') accent = digit = false;
+                    accent |= cp >= 0xC0 && std::strcmp(cp_script(cp), "latin") == 0;
+                    digit |= cp >= '0' && cp <= '9';
+                    if (accent && digit) return true;
+                }
+                return false;
+            };
+            start_latin_check_stage = [&, accent_next_to_digit](size_t i) {
+                bool wanted = false;
+                {
+                    std::lock_guard<std::mutex> g(ls[i]->m);
+                    wanted = latin_check_wanted(*ls[i], crops[i]);
+                }
+                if (!wanted || !ensure_opt(check_latin_dir)) {
+                    start_tta_stage(i);
+                    return;
+                }
+                std::string e;
+                if (!sched->submit_reader(
+                        check_latin_dir, reader_threads(check_latin_dir), crops[i],
+                        [&, i](const RecOutcome& oc, const std::string&, bool ok) {
+                            if (!ok) {
+                                mark_optional_missing(check_latin_dir);
+                                add_missing(check_latin_dir);
+                            } else if (oc.ok && !text_is_blank(oc.text) && oc.confidence >= 0.5f) {
+                                std::lock_guard<std::mutex> g(ls[i]->m);
+                                LineState& st = *ls[i];
+                                const LatinFacts fc = latin_facts(st.by_box.text);
+                                LatinFacts fa = latin_facts(oc.text);
+                                RecOutcome plain;
+                                const RecOutcome* use = &oc;
+                                // This reader likes accents. The other readers know them on small letters,
+                                // and one alone in a long line of capitals is noise ("THIŚ REQUISITION").
+                                // Codes have no accents ("ÊAD7C").
+                                if (fa.accent && !fc.accent &&
+                                    (!fa.capitals || accent_next_to_digit(oc.text) || 12 * fa.accents < static_cast<int>(fa.letters.size()))) {
+                                    plain = oc;
+                                    plain.text = without_accents(word_table, oc.text);
+                                    for (CtcCharSpan& c : plain.chars) c.text = without_accents(word_table, c.text);
+                                    use = &plain;
+                                    fa = latin_facts(plain.text);
+                                }
+                                const bool same = same_letters(word_table, oc.text, st.by_box.text);
+                                const double dc = static_cast<double>(oc.confidence) -
+                                                  static_cast<double>(st.by_box.confidence);
+                                double sa = 0.0, sc = 0.0, gain = -1.0;
+                                const bool signs = fa.signs != fc.signs && dc < 0.1;
+                                if (fa.letters.size() < 3 || (signs && same)) {
+                                    // icons, or a digit read as a letter
+                                } else if (same) {
+                                    if (fa.letters != fc.letters)
+                                        gain = dc + (!fa.accent || !fa.capitals ? 0.0
+                                                     : fc.accent || fc.odd_case ? 0.15
+                                                                                : 0.05);
+                                } else if (fa.capitals && dc > -0.05 && !signs &&
+                                           adds_accented_letters(word_table, use->text, st.by_box.text)) {
+                                    gain = dc + 0.05;  // "MIÊNG" for "MING"
+                                } else if (!fc.capitals && fc.letters.size() >= 12 && dc <= 0.0) {
+                                    // joined handwriting: a few more short words by chance
+                                } else if (dc > -0.1 && oc.confidence >= 0.7f &&
+                                           word_line_score(word_table, oc.text, opts.word_space_oov, &sa) &&
+                                           word_line_score(word_table, st.by_box.text, opts.word_space_oov, &sc)) {
+                                    gain = sa - sc + 12.0 * dc - (signs ? 5.0 : 1.0) -
+                                           30.0 * std::max(0.0, static_cast<double>(st.by_box.confidence) - 0.8);
+                                    // A reading that the filter would drop has nothing to lose.
+                                    if (!signs && static_cast<double>(st.by_box.confidence) < opts.min_conf &&
+                                        static_cast<double>(oc.confidence) >= std::max(0.8, opts.min_conf))
+                                        gain = std::max(gain, dc);
+                                }
+                                if (std::getenv("QUESEL_OCR_DEBUG_CHECK"))
+                                    std::fprintf(stderr, "latin box=%zu '%s' %.3f -> '%s' %.3f same %d words %.1f %.1f gain %.2f\n",
+                                                 i, st.by_box.text.c_str(), static_cast<double>(st.by_box.confidence),
+                                                 use->text.c_str(), static_cast<double>(oc.confidence), same ? 1 : 0, sc, sa,
+                                                 gain);
+                                st.readers_agree |= opts.revive_agree && same;
+                                if (gain > 0.0) {
+                                    st.by_box = *use;
+                                    st.reader_dir = check_latin_dir;
+                                    st.pre_pass = true;
+                                }
+                            }
+                            start_tta_stage(i);
+                        },
+                        &e)) {
+                    mark_optional_missing(check_latin_dir);
+                    add_missing(check_latin_dir);
+                    start_tta_stage(i);
+                }
             };
 
             start_tta_stage = [&](size_t i) {
@@ -3421,6 +3995,7 @@ struct Engine::Impl {
                 {
                     std::lock_guard<std::mutex> g(ls[i]->m);
                     LineState& st = *ls[i];
+                    const double before = static_cast<double>(st.by_box.confidence);
                     for (size_t k = 0; k < st.variants.size(); ++k) {
                         const VarState& v = st.variants[k];
                         const RecOutcome& alt = v.oc;
@@ -3429,6 +4004,7 @@ struct Engine::Impl {
                             st.by_box = alt;
                             st.geom = {v.geom, v.geom_h, v.geom_w};
                             st.crop_origin = 2 + static_cast<int>(k);
+                            st.pre_pass |= turned_line(opts, alt, before);
                         }
                     }
                 }
@@ -3486,11 +4062,73 @@ struct Engine::Impl {
                     }
                 }
             } else if (base_page) {
+                auto digits_in_word = [](const std::string& t) {
+                    int letters = 0, digits = 0;
+                    for (size_t p = 0; p < t.size();) {
+                        const uint32_t cp = next_cp(t, &p);
+                        if (cp == ' ') letters = digits = 0;
+                        digits += cp >= '0' && cp <= '9';
+                        letters += std::strcmp(cp_script(cp), "latin") == 0;
+                        if (letters >= 1 && digits >= 1 && letters + digits >= 4) return true;
+                    }
+                    return false;
+                };
+                // --line-route: a line of another script on a page of base-reader text (one Arabic
+                // caption on a Latin poster) that the base reader could not read well.
+                auto foreign_reader = [&](size_t i) -> std::string {
+                    const ScriptPrediction& p = final_preds[i];
+                    if (opts.line_route <= 0.0 || p.top1 < 0 || p.top1 >= num_classes || icon_like(i))
+                        return std::string();
+                    // Letters read as digits ("O5'13A" for "ОБ'ЇЗД") are a sign of a foreign script too.
+                    const RecOutcome& r0 = base_by_box[i];
+                    const bool odd = script_checks && r0.ok && r0.confidence < 0.85f && digits_in_word(r0.text);
+                    if (static_cast<double>(p.p1) < (odd ? 0.8 : 1.0) * opts.line_route) return std::string();
+                    const std::string& cn = classes[static_cast<size_t>(p.top1)];
+                    const RecOutcome& b = base_by_box[i];
+                    // The fast base reader has no kana ("鳥①湯" for "鳥の湯").
+                    const bool kana_line = cn == "kana" && script_checks && p.p1 >= 0.9f && b.ok && b.confidence < 0.8f &&
+                                           dominant_script(b.text) == "han_kana";
+                    if (cn == "latin" || cn == "han" || (cn == "kana" && !kana_line) || cn == "han_kana" ||
+                        cn == "other_symbol")
+                        return std::string();
+                    if (b.ok && !text_is_blank(b.text) && static_cast<double>(b.confidence) >= opts.line_route_keep)
+                        return std::string();
+                    const std::string dir = raw_reader_dir_for_class(p.top1);
+                    return dir != opts.rec_dir && ensure_opt(dir) ? dir : std::string();
+                };
                 for (size_t i : jobs) {
                     ls[i]->by_box = base_by_box[i];
                     ls[i]->reader_dir = opts.rec_dir;
                     ls[i]->routed = false;
-                    start_route_by_text_stage(i);
+                    const std::string dir = foreign_reader(i);
+                    std::string se;
+                    const bool sent =
+                        !dir.empty() &&
+                        sched->submit_reader(
+                            dir, reader_threads(dir), crops[i],
+                            [&, i, dir](const RecOutcome& oc, const std::string&, bool ok) {
+                                if (!ok) {
+                                    mark_optional_missing(dir);
+                                    add_missing(dir);
+                                } else if (oc.ok && !text_is_blank(oc.text)) {
+                                    std::lock_guard<std::mutex> g(ls[i]->m);
+                                    const std::string& cn =
+                                        classes[static_cast<size_t>(final_preds[i].top1)];
+                                    if (script_share(oc.text, cn) >= 0.5 && !dominant_script(oc.text).empty() &&
+                                        oc.confidence > ls[i]->by_box.confidence) {
+                                        ls[i]->by_box = oc;
+                                        ls[i]->reader_dir = dir;
+                                        ls[i]->routed = true;
+                                    }
+                                }
+                                start_route_by_text_stage(i);
+                            },
+                            &se);
+                    if (!dir.empty() && !sent) {
+                        mark_optional_missing(dir);
+                        add_missing(dir);
+                    }
+                    if (!sent) start_route_by_text_stage(i);
                     std::lock_guard<std::mutex> lk(err_m);
                     if (!chain_err.empty()) {
                         setup_failed = true;
@@ -3568,6 +4206,8 @@ struct Engine::Impl {
                         p.top2 < num_classes && effective_class(p.top2) != kana_idx;
                     if (weak_kana) {
                         add_candidate_i(p.top2);
+                        if (script_checks && prior_idx >= 0 && prior_idx == new_page_class && prior_idx != p.top2)
+                            add_candidate_i(prior_idx);
                     } else if (!route_kept) {
                         add_candidate_i(p.top1);
                         bool kana_candidate = effective_class(p.top1) == kana_idx;
@@ -3607,7 +4247,11 @@ struct Engine::Impl {
                                 classes[t1] == "latin" && short_line;
                             const bool stray = prior_strong && t1 != prior_idx && classes[t1] != "latin" &&
                                                prior_rare[static_cast<size_t>(t1)];
-                            if (uncertain || other_symbol || short_latin || stray)
+                            // Lines of the page's script taken for another one: no known word in them.
+                            const bool not_words =
+                                script_checks && t1 != prior_idx && prior_idx == new_page_class &&
+                                letter_count(base_by_box[i].text) >= 5 && word_evidence(word_table, base_by_box[i].text).known < 0.3;
+                            if (uncertain || other_symbol || short_latin || stray || not_words)
                                 add_candidate_i(prior_idx);
                         }
                     }
@@ -3772,11 +4416,50 @@ struct Engine::Impl {
                     res.ckb_lex_words = lex_words;
                     std::vector<std::string> ar_texts;
                     for (size_t i : arabic_lines) ar_texts.push_back(ls[i]->by_box.text);
-                    const bool trigger =
+                    bool trigger =
                         !not_kurdish(ar_texts) &&
                         (ckb_page_is_kurdish(arabic_n, sorani_lines, opts.ckb_min_lines) ||
                          (arabic_n > 0 && lex_words > 0 && lex_llr > opts.ckb_route_lex_margin &&
                           lex_rule_applies(ar_texts, sorani_lines)));
+                    // The Arabic reader's words on a Kurdish shop sign can be too far off for the word
+                    // tables: on an unsure page the Kurdish reader tries the longest lines.
+                    std::vector<float> ar_confs;
+                    for (size_t i : arabic_lines) ar_confs.push_back(ls[i]->by_box.confidence);
+                    if (!trigger && opts.script_check > 0.0 && arabic_n >= 2 && !not_kurdish(ar_texts) &&
+                        unsure(ar_confs) && ensure_opt(opts.rec_ckb_dir)) {
+                        std::vector<size_t> tried;
+                        for (size_t k : longest_lines(ar_texts)) tried.push_back(arabic_lines[k]);
+                        std::vector<RecOutcome> outs;
+                        std::vector<char> got;
+                        read_again(opts.rec_ckb_dir, tried, &outs, &got);
+                        double gain = 0.0, mean = 0.0;
+                        int letters = 0;
+                        for (size_t i : tried) {
+                            if (!got[i] || !outs[i].ok) continue;
+                            mean += static_cast<double>(outs[i].confidence) / static_cast<double>(tried.size());
+                            gain += static_cast<double>(outs[i].confidence) - static_cast<double>(ls[i]->by_box.confidence);
+                            letters += has_sorani_letter(outs[i].text);
+                            if (std::getenv("QUESEL_OCR_DEBUG_ROUTE"))
+                                std::fprintf(stderr, "ckb try '%s' %.3f -> '%s' %.3f\n", ls[i]->by_box.text.c_str(),
+                                             static_cast<double>(ls[i]->by_box.confidence), outs[i].text.c_str(),
+                                             static_cast<double>(outs[i].confidence));
+                        }
+                        gain /= static_cast<double>(tried.size());
+                        trigger = mean >= 0.75 && ((letters >= 2 && gain >= 0.03) || (letters >= 1 && gain >= 0.1));
+                        // Urdu in Nastaliq is no better in either: the reader of those languages decides.
+                        if (trigger && !opts.rec_arabic_ext_dir.empty() && ensure_opt(opts.rec_arabic_ext_dir)) {
+                            read_again(opts.rec_arabic_ext_dir, tried, &outs, &got);
+                            double ext = 0.0;
+                            std::vector<std::string> texts;
+                            for (size_t i : tried) {
+                                if (!got[i] || !outs[i].ok) continue;
+                                ext += static_cast<double>(outs[i].confidence) / static_cast<double>(tried.size());
+                                texts.push_back(outs[i].text);
+                            }
+                            if (std::getenv("QUESEL_OCR_DEBUG_ROUTE")) std::fprintf(stderr, "ckb try mean %.3f ext %.3f\n", mean, ext);
+                            trigger = ext + 0.03 < mean && !other_arabic_script_page(texts);
+                        }
+                    }
                     res.ckb_triggered = trigger ? 1 : 0;
                     // Missing --rec-ckb: the page is read as if it were not set.
                     if (trigger && !ensure_opt(opts.rec_ckb_dir)) {
@@ -4217,9 +4900,19 @@ struct Engine::Impl {
                     oc.ok && !opts.word_table_dir.empty() && opts.min_conf_words > 0.0 && !oc.tesseract &&
                     static_cast<double>(oc.confidence) >= opts.min_conf_words &&
                     known_word_line(word_table, oc.text);
+                // Two readers with the same letters are as good a proof as the words.
+                const bool agreed = st.readers_agree && oc.confidence >= 0.6f;
+                // A stray line in a script the page is not in, read at random: scribbles and pictures.
+                const bool stray = opts.script_check > 0.0 && st.routed && oc.confidence < 0.5f && !known_words &&
+                                   st.reader_dir != reader_dir_for("latin") &&
+                                   !(final_preds[i].top1 >= 0 && final_preds[i].p1 >= 0.8f &&
+                                     dominant_script(oc.text) == classes[static_cast<size_t>(final_preds[i].top1)]) &&
+                                   (prior_idx < 0 ||
+                                    (st.reader_dir != reader_dir_for(classes[static_cast<size_t>(prior_idx)]) &&
+                                     dominant_script(oc.text) != classes[static_cast<size_t>(prior_idx)]));
                 const bool pass_blank =
-                    oc.ok && !text_is_blank(oc.text) &&
-                    (known_words ||
+                    oc.ok && !text_is_blank(oc.text) && !stray &&
+                    (known_words || agreed ||
                      (line_passes_filters(opts, oc.text, oc.confidence, st.routed,
                                           st.rescued, rescue_conf) &&
                       (rescue_th || st.pre_pass ||
@@ -4391,6 +5084,7 @@ struct Engine::Impl {
             std::string nerr = run_new();
             if (!nerr.empty()) return nerr;
             fix_ar_spelling();
+            fix_look_alikes();
             note_flat_missing(flat_missing);
             std::sort(res.missing_models.begin(), res.missing_models.end());
             *result = res;
@@ -5509,8 +6203,7 @@ struct Engine::Impl {
                     }
                     if (has2) {
                         const RecOutcome& alt2 = cascade2_outcomes[k];
-                        if (static_cast<double>(alt2.confidence) >
-                            top_conf + opts.cascade2_margin) {
+                        if (static_cast<double>(alt2.confidence) > top_conf + opts.cascade2_margin) {
                             bool allow = true;
                             if (!opts.cascade2_revive) {
                                 // Do not let cascade2 revive a line that would be filtered out
@@ -5695,6 +6388,7 @@ struct Engine::Impl {
                         const RecOutcome& alt = g.outcomes[k];
                         if (static_cast<double>(alt.confidence) >
                             static_cast<double>(by_box[i].confidence) + opts.tta_margin) {
+                            if (turned_line(opts, alt, static_cast<double>(by_box[i].confidence))) pre_pass[i] = 1;
                             by_box[i] = alt;
                             geom_by_box[i] = {vjs[k].geom, vjs[k].geom_h, vjs[k].geom_w};
                             chosen_crops[i] = vjs[k].crop;
@@ -6235,6 +6929,7 @@ struct Engine::Impl {
         res.stages.load_ms = load_ms;
         res.stages.total_ms = elapsed_ms(t0, Clock::now());
         fix_ar_spelling();
+        fix_look_alikes();
         note_flat_missing(flat_missing);
         std::sort(res.missing_models.begin(), res.missing_models.end());
         *result = res;

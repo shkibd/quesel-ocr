@@ -18,19 +18,19 @@
       "source": "PaddleOCR PP-OCRv6 tiny recogniser (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
       "changes": "ncnn graph only: fast GELU; weights unchanged (MODEL-CHANGES section 1)"
     },
-    "script_cls_v2": {
+    "script_cls_v5": {
       "required": true,
       "purpose": "script classifier for each line (Latin, Han/kana, Hangul, Cyrillic, Arabic, Greek, Thai, Devanagari, symbols)",
       "licence": "Apache-2.0",
-      "source": "quesel-ocr, new model trained on synthetic crops: Tatoeba sentences (CC BY 2.0 FR, https://tatoeba.org) rendered with Noto fonts (SIL OFL 1.1)",
-      "changes": "new model (MODEL-CHANGES section 2)"
+      "source": "quesel-ocr, new model trained on synthetic crops: Tatoeba sentences (CC BY 2.0 FR, https://tatoeba.org) and HPLT 2.0 words (CC0 1.0, https://hplt-project.org) rendered with Noto and Google Fonts families (SIL OFL 1.1, Apache-2.0), partly over Open Images photos (CC BY 2.0)",
+      "changes": "new model, display fonts added; replaces script_cls_v2 (MODEL-CHANGES section 17)"
     },
-    "script_cls_v4": {
+    "script_cls_v6": {
       "required": false,
       "purpose": "second script classifier for 17 more scripts (Armenian ... Tibetan), routes lines to the Tesseract readers",
       "licence": "Apache-2.0",
-      "source": "quesel-ocr, new model trained on synthetic multi-script pages: Tatoeba sentences (CC BY 2.0 FR) rendered with Noto fonts (SIL OFL 1.1), cropped by the engine's own detector",
-      "changes": "new model (MODEL-CHANGES section 2b)"
+      "source": "quesel-ocr, new model trained on synthetic multi-script pages cropped by the engine's own detector and on synthetic crops: Tatoeba sentences (CC BY 2.0 FR, https://tatoeba.org) and HPLT 2.0 words (CC0 1.0, https://hplt-project.org) rendered with Noto and Google Fonts families (SIL OFL 1.1, Apache-2.0), partly over Open Images photos (CC BY 2.0)",
+      "changes": "new model, display fonts added; replaces script_cls_v4 (MODEL-CHANGES section 17)"
     },
     "textline_ori_x025": {
       "required": false,
@@ -95,12 +95,19 @@
       "source": "tessdata_fast {lang}.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
       "changes": "unchanged; tess.txt names the language"
     },
-    "cyrillic_all_rec": {
+    "cyrd_rec": {
       "required": false,
-      "purpose": "reader for Cyrillic lines, all languages",
+      "purpose": "reader for Cyrillic lines, all languages, display fonts too",
       "licence": "Apache-2.0",
-      "source": "PaddleOCR cyrillic_PP-OCRv5_mobile_rec (PaddlePaddle, Apache-2.0), ncnn conversion",
-      "changes": "ncnn graph only: squeeze-excite 1x1 convolutions after global pooling written as InnerProduct with the same weights (MODEL-CHANGES, 'Cyrillic reader')"
+      "source": "quesel-ocr, fine-tuned from PaddleOCR cyrillic_PP-OCRv5_mobile_rec (Apache-2.0) on synthetic lines: HPLT 2.0 words (CC0 1.0, https://hplt-project.org) rendered with Noto and Google Fonts families (SIL OFL 1.1, Apache-2.0), partly over Open Images photos (CC BY 2.0)",
+      "changes": "new weights (fine-tune, average of two stages), same architecture and dictionary; replaces cyrillic_all_rec (MODEL-CHANGES section 18)"
+    },
+    "latd_rec": {
+      "required": false,
+      "purpose": "second reader for unsure Latin lines: accented capitals and display fonts",
+      "licence": "Apache-2.0",
+      "source": "quesel-ocr, fine-tuned from PaddleOCR latin_PP-OCRv5_mobile_rec (Apache-2.0) on synthetic lines: HPLT 2.0 words (CC0 1.0, https://hplt-project.org) rendered with Noto and Google Fonts families (SIL OFL 1.1, Apache-2.0), partly over Open Images photos (CC BY 2.0)",
+      "changes": "new weights (fine-tune), same architecture and dictionary (MODEL-CHANGES section 18)"
     },
     "arx113_rec": {
       "required": false,

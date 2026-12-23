@@ -108,6 +108,63 @@ inline bool persian_letters_page(const std::vector<std::string>& texts) {
     return fa >= 3 && fa > 2 * ar;
 }
 
+// Arabic lines on a page that also has Persian or Urdu (a news site with several languages):
+// 1 = the line is Arabic, -1 = Persian or Urdu, 0 = cannot tell (numbers, short words). Arabic has
+// teh marbuta, alef with hamza and words with the article; Persian and Urdu have the letters listed.
+inline int arabic_line(const std::string& s) {
+    int words = 0, arabic = 0, n = 0;
+    uint32_t w0 = 0, w1 = 0;
+    bool mark = false;
+    const auto end_word = [&]() {
+        if (n >= 2) ++words, arabic += mark || (n >= 4 && w0 == 0x627 && w1 == 0x644);
+        n = 0, w0 = w1 = 0, mark = false;
+    };
+    for (size_t i = 0; i < s.size();) {
+        const uint32_t c = utf8_next_cp(s, &i);
+        if (c == 0x67E || c == 0x686 || c == 0x698 || c == 0x6AF || c == 0x679 || c == 0x688 || c == 0x691 || c == 0x6BA ||
+            c == 0x6D2 || c == 0x6C1 || c == 0x6BE)
+            return -1;
+        if ((c >= 0x620 && c <= 0x64A) || (c >= 0x671 && c <= 0x6D3)) {
+            if (n == 0) w0 = c;
+            if (n == 1) w1 = c;
+            ++n;
+            mark |= c == 0x629 || c == 0x623 || c == 0x625;
+        } else if (c < 0x64B || c > 0x652) {
+            end_word();
+        }
+    }
+    end_word();
+    if (!words) return 0;
+    return arabic * 3 >= words ? 1 : words >= 3 && !arabic ? -1 : 0;
+}
+
+// The opposite of persian_spelling, for such a line. At the end of a word Arabic has both yeh and
+// alef maksura: the latter in the common words listed.
+inline std::string arabic_spelling(const std::string& s) {
+    static const char* const kMaksura[] = {"عل", "إل", "ال", "حت", "لد", "مت", "مد", "الأول", "أول", "أخر", "الأخر", "كبر", "الكبر",
+                                           "مستو", "المستو", "مستشف", "المستشف", "معن", "موس", "عيس", "الأقص", "أقص", "أعل", "الأعل"};
+    std::string out, word;
+    for (size_t i = 0; i < s.size();) {
+        const size_t st = i;
+        const uint32_t c = utf8_next_cp(s, &i);
+        size_t j = i;
+        const uint32_t next = i < s.size() ? utf8_next_cp(s, &j) : 0;
+        const bool letter = c >= 0x620 && c <= 0x6D3 && !(c >= 0x660 && c <= 0x66D);
+        const bool last = !((next >= 0x620 && next <= 0x65F) || (next >= 0x671 && next <= 0x6D3));
+        std::string p = s.substr(st, i - st);
+        if (c == 0x6A9) p = "\u0643";
+        if (c == 0x6CC) {
+            p = "\u064A";
+            if (last)
+                for (const char* m : kMaksura)
+                    if (word == m || word == std::string("و") + m) p = "\u0649";
+        }
+        word = letter ? word + p : std::string();
+        out += p;
+    }
+    return out;
+}
+
 // At least 3 letters that Sorani Kurdish has and Persian does not.
 inline bool sorani_letters_page(const std::vector<std::string>& texts) {
     int n = 0;

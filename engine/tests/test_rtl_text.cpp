@@ -63,6 +63,12 @@ int main() {
     eq(sorani_spelling("\u06BE\u06D5 6\u0661 21 \u0661\u0662"), "\u0647\u06D5 6 21 \u0661\u0662", "sorani heh and bar");
     if (!persian_letters_page({"\u067E\u0627\u06CC\u062A\u062E\u062A \u0627\u06CC\u0631\u0627\u0646"})) { std::puts("FAIL persian page"); ++fails; }
     if (persian_letters_page({"\u0645\u062F\u064A\u0646\u0629 \u0641\u064A \u06AF\u06CC\u06CC"})) { std::puts("FAIL arabic page"); ++fails; }
+    // An Arabic line on a page that is mostly Persian.
+    if (quesel_ocr::arabic_line("\u0627\u0644\u0645\u062F\u06CC\u0646\u0629 \u0627\u0644\u0642\u062F\u06CC\u0645\u0629") != 1 || quesel_ocr::arabic_line("\u06A9\u0645\u06CC\u0646\u0647 \u062F\u0645\u0627 \u06F4 \u0648 \u0628\u06CC\u0634\u06CC\u0646\u0647") != -1 ||
+        quesel_ocr::arabic_line("\u067E\u0627\u06CC\u062A\u062E\u062A") != -1 || quesel_ocr::arabic_line("12:30") != 0) {
+        std::puts("FAIL arabic line"); ++fails;
+    }
+    eq(quesel_ocr::arabic_spelling("\u0627\u0644\u0645\u062F\u06CC\u0646\u0629 \u0639\u0644\u06CC \u0627\u0644\u0631\u0626\u06CC\u0633\u06CC \u06A9\u062A\u0627\u0628"), "\u0627\u0644\u0645\u062F\u064A\u0646\u0629 \u0639\u0644\u0649 \u0627\u0644\u0631\u0626\u064A\u0633\u064A \u0643\u062A\u0627\u0628", "Arabic letters");
     eq(eastern_digits("\u0661\u0669\u06F9\u06F4 a1", 0x6F0), "\u06F1\u06F9\u06F9\u06F4 a1", "Persian digits");
     eq(eastern_digits("\u06F1\u0669", 0x660), "\u0661\u0669", "Arabic digits");
     eq(eastern_digits("\u06F1\u0669", '0'), "19", "ASCII digits");

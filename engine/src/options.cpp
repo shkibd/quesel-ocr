@@ -410,6 +410,14 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 const double d = dbl("--det-curved-ratio");
                 if (d <= 0.0) bad(a);
                 opts->det_curved_ratio = d;
+            } else if (a == "--det-curved-bend") {
+                const double d = dbl("--det-curved-bend");
+                if (d < 0.0) bad(a);
+                opts->det_curved_bend = d;
+            } else if (a == "--det-curved-rescue") {
+                const double d = dbl("--det-curved-rescue");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->det_curved_rescue = d;
             } else if (a == "--det-curved-dual") {
                 opts->det_curved_dual = int_arg(value("--det-curved-dual"), a) != 0;
             } else if (a == "--cascade-rec") {
@@ -700,6 +708,28 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->min_conf_words = dbl("--min-conf-words");
             } else if (a == "--word-sure") {
                 opts->word_sure = dbl("--word-sure");
+            } else if (a == "--revive-turned") {
+                const double d = dbl("--revive-turned");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->revive_turned = d;
+            } else if (a == "--revive-agree") {
+                opts->revive_agree = int_arg(value("--revive-agree"), a) != 0;
+            } else if (a == "--script-check") {
+                opts->script_check = dbl("--script-check");
+            } else if (a == "--latin-check") {
+                opts->latin_check = dbl("--latin-check");
+            } else if (a == "--latin-check-rec") {
+                opts->latin_check_dir = mpath(value("--latin-check-rec"));
+            } else if (a == "--latin-check-accent") {
+                opts->latin_check_accent = dbl("--latin-check-accent");
+            } else if (a == "--latin-check-lines") {
+                opts->latin_check_lines = int_arg(value("--latin-check-lines"), a);
+            } else if (a == "--line-route") {
+                opts->line_route = dbl("--line-route");
+            } else if (a == "--line-route-keep") {
+                opts->line_route_keep = dbl("--line-route-keep");
+            } else if (a == "--script-check-weight") {
+                opts->script_check_weight = dbl("--script-check-weight");
             } else if (a == "--word-fix-weight") {
                 opts->word_fix_weight = dbl("--word-fix-weight");
             } else if (a == "--word-fix-margin") {

@@ -315,6 +315,34 @@ struct Options {
     // Cascade: a line of nothing but common words is not read again when its least sure character has
     // at least this probability (0 = off).
     double word_sure = 0.0;
+    // A line that only the second reading lifts over min_conf is also kept, below
+    // cascade_revive_conf, when both readings have the same letters apart from accents.
+    bool revive_agree = false;
+    // A line read turned (tta_variants) counts as passing the filters at once, without cascade_revive_conf, when
+    // the turned reading has this confidence, is at least 0.15 surer than before and has four letters or digits.
+    // 0 = off.
+    double revive_turned = 0.0;
+    // Capitals of Cyrillic and Greek look like Latin ones, and the base reader is sure of its
+    // look-alikes ("HAWA").  A line of unknown words whose Cyrillic or Greek probability is at
+    // least script_check is read by that script's reader too, and the words (--word-table) and
+    // the script probabilities decide.  A line read as Cyrillic or Greek is held against the
+    // base reading in the same way.  0 = off.
+    double script_check = 0.0;
+    double script_check_weight = 1.5;  // weight of the log ratio of the script probabilities
+    // Latin lines of the base reader with a confidence under latin_check, and lines with accents or
+    // unknown words under latin_check_accent, are read by a second Latin reader too.  With
+    // the same letters its accents are taken, otherwise the words (--word-table) decide.  0 = off.
+    double latin_check = 0.0;
+    std::string latin_check_dir;  // the reader for this check (--latin-check-rec), default --rec-latin
+    double latin_check_accent = 1.01;
+    // Pages with more boxes than this check only lines of 4 letters or more with unknown words and a
+    // confidence of 0.5 to latin_check (0 = every page alike). Saves time on screens.
+    int latin_check_lines = 0;
+    // On a page that the base reader reads well, a line with a script it cannot read (probability
+    // at least line_route) and a base confidence under line_route_keep goes to the reader of that
+    // script; the reading with the higher confidence stays.  0 = off.
+    double line_route = 0.0;
+    double line_route_keep = 0.9;
     // Lines under min_conf are kept from this confidence on when at least 60 % of their characters
     // belong to words of the table and one of these has 5 letters or more. 0 = off.
     double min_conf_words = 0.6;
@@ -613,6 +641,13 @@ struct Options {
     // For curved lines, read both the flat quad crop and the unwarped strip
     // with the same final reader and keep the higher-confidence reading.
     bool det_curved_dual = false;
+    // --det-curved-bend B: only lines whose middle leaves the straight line between the ends by at
+    // least B line heights are unwarped; the others keep their ordinary crop. 0 = every line.
+    double det_curved_bend = 0.0;
+    // --det-curved-rescue P: a long curved line that the detector drops because its upright box is
+    // mostly background is kept when the mean probability inside its outline is at least P, and is
+    // read unwarped. 0 = off. Works without det_curved; other boxes do not change.
+    double det_curved_rescue = 0.0;
     // --line-debug 1: add the per-line min_prob/min_margin gate signals to the
     // JSONL line records (default output unchanged).
     bool line_debug = false;

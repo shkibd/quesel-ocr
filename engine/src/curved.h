@@ -38,9 +38,10 @@ struct CurvedStrip {
 
 // Builds a flat perspective strip from `poly` (image coordinates).  Returns
 // false (leaving *crop untouched) when the polygon cannot be unwarped cleanly;
-// the caller then falls back to the ordinary quad crop.
+// the caller then falls back to the ordinary quad crop. With min_bend > 0 also when the middle of
+// the line stays within min_bend line heights of the straight line between its ends.
 bool make_curved_strip(const cv::Mat& img, const std::vector<cv::Point2f>& poly,
-                       const std::array<cv::Point2f, 4>& quad, double margin,
+                       const std::array<cv::Point2f, 4>& quad, double margin, double min_bend,
                        cv::Mat* crop, CurvedStrip* map);
 
 }  // namespace quesel_ocr

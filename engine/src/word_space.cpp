@@ -25,8 +25,13 @@ void put_utf8(uint32_t cp, std::string* out) {
     } else if (cp < 0x800) {
         out->push_back(static_cast<char>(0xC0 | (cp >> 6)));
         out->push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else {
+    } else if (cp < 0x10000) {
         out->push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out->push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out->push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out->push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out->push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
         out->push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
         out->push_back(static_cast<char>(0x80 | (cp & 0x3F)));
     }
@@ -575,6 +580,233 @@ WordEvidence word_evidence(const WordTable& table, const std::string& text) {
 bool known_word_line(const WordTable& table, const std::string& text) {
     const WordEvidence e = word_evidence(table, text);
     return e.longest >= 5 && e.known >= 0.6;
+}
+
+bool word_line_score(const WordTable& table, const std::string& text, double oov, double* score) {
+    std::string word;
+    size_t letters = 0, total = 0;
+    double sum = 0.0;
+    // A small letter before a capital or a digit next to a letter: no real word ("HuNT", "Ta6").
+    bool small = false, odd = false, digit = false;
+    auto end_word = [&]() {
+        double s = 0.0;
+        while (!word.empty() && word.back() == '\'') word.pop_back();
+        if (letters) {
+            const double unknown = oov - static_cast<double>(letters);
+            sum += !odd && table.score(word, &s) ? std::max(s, unknown) : unknown;
+        }
+        total += letters;
+        word.clear();
+        letters = 0;
+        small = odd = false;
+    };
+    for (size_t i = 0; i < text.size();) {
+        const uint32_t cp = utf8_next_cp(text, &i);
+        const uint32_t l = table.fold(cp);
+        const bool is_digit = cp >= '0' && cp <= '9';
+        if (l) {
+            odd = odd || digit || (small && ((cp >= 'A' && cp <= 'Z') || (cp >= 0xC0 && cp <= 0xDE)));
+            small = (cp >= 'a' && cp <= 'z') || (cp >= 0xDF && cp <= 0xFF);
+            put_utf8(l, &word);
+            ++letters;
+        } else if ((cp == '\'' || cp == 0x2019) && letters) {
+            word.push_back('\'');
+        } else {
+            odd = odd || is_digit;
+            end_word();
+        }
+        digit = is_digit;
+    }
+    end_word();
+    *score = sum;
+    return total > 0;
+}
+
+std::string without_accents(const WordTable& table, const std::string& text) {
+    std::string out;
+    for (size_t i = 0; i < text.size();) {
+        const uint32_t cp = utf8_next_cp(text, &i);
+        // Letters the table has no plain letter for, but that the fold leaves as they are.
+        if (cp == 0xD0 || cp == 0xF0 || cp == 0x126 || cp == 0x127) {
+            out.push_back(cp == 0xD0 ? 'D' : cp == 0xF0 ? 'd' : cp == 0x126 ? 'H' : 'h');
+            continue;
+        }
+        const bool latin = (cp >= 0xC0 && cp <= 0x24F && cp != 0xD7 && cp != 0xF7) || (cp >= 0x1E00 && cp <= 0x1EFF);
+        const uint32_t l = latin ? table.fold(cp) : 0;
+        if (l < 'a' || l > 'z') {
+            put_utf8(cp, &out);
+            continue;
+        }
+        bool capital = false;
+        if (cp < 0x100)
+            capital = cp <= 0xDE;
+        else if ((cp >= 0x139 && cp <= 0x148) || (cp >= 0x179 && cp <= 0x17E))
+            capital = cp & 1;
+        else
+            capital = cp == 0x178 || !(cp & 1);
+        out.push_back(static_cast<char>(capital ? l - 32 : l));
+    }
+    return out;
+}
+
+bool same_letters(const WordTable& table, const std::string& a, const std::string& b) {
+    // Letters without a plain letter in the table that readers write as one: H for Ħ, E, A or AE for Æ.
+    auto plain = [](uint32_t l) -> const char* {
+        switch (l) {
+            case 0x127: return "h";
+            case 0xE6: return "ae";
+            case 0x153: return "oe";
+            case 0xF0: return "d";
+            case 0xFE: return "p";
+            case 0x14B: return "n";
+            default: return "";
+        }
+    };
+    auto letters = [&](const std::string& t) {
+        std::vector<uint32_t> v;
+        for (size_t i = 0; i < t.size();) {
+            const uint32_t l = table.fold(utf8_next_cp(t, &i));
+            if (l) v.push_back(l);
+        }
+        return v;
+    };
+    // Letters of y from q on that may stand for the letter l: 0 if none, else how many.
+    auto match = [&](uint32_t l, const std::vector<uint32_t>& y, size_t q) -> size_t {
+        const char* p = plain(l);
+        if (!p[0] || q >= y.size()) return 0;
+        const auto at = [&](size_t k) { return static_cast<uint32_t>(static_cast<unsigned char>(p[k])); };
+        if (p[1] && q + 1 < y.size() && y[q] == at(0) && y[q + 1] == at(1)) return 2;
+        return y[q] == at(0) || (p[1] && y[q] == at(1)) ? 1 : 0;
+    };
+    const std::vector<uint32_t> la = letters(a), lb = letters(b);
+    if (la.size() < 3) return false;
+    size_t i = 0, k = 0;
+    while (i < la.size() && k < lb.size()) {
+        size_t n = 0;
+        if (la[i] == lb[k]) {
+            ++i, ++k;
+        } else if ((n = match(la[i], lb, k)) > 0) {
+            ++i, k += n;
+        } else if ((n = match(lb[k], la, i)) > 0) {
+            ++k, i += n;
+        } else {
+            return false;
+        }
+    }
+    return i == la.size() && k == lb.size();
+}
+
+namespace {
+
+struct Twin {
+    uint32_t foreign, latin;
+};
+constexpr Twin kTwins[] = {
+    // Cyrillic
+    {0x410, 'A'}, {0x412, 'B'}, {0x415, 'E'}, {0x41A, 'K'}, {0x41C, 'M'}, {0x41D, 'H'}, {0x41E, 'O'}, {0x420, 'P'},
+    {0x421, 'C'}, {0x422, 'T'}, {0x423, 'Y'}, {0x425, 'X'}, {0x406, 'I'}, {0x408, 'J'}, {0x405, 'S'}, {0x430, 'a'},
+    {0x435, 'e'}, {0x43E, 'o'}, {0x440, 'p'}, {0x441, 'c'}, {0x443, 'y'}, {0x445, 'x'}, {0x456, 'i'}, {0x458, 'j'},
+    {0x455, 's'},
+    // Greek
+    {0x391, 'A'}, {0x392, 'B'}, {0x395, 'E'}, {0x396, 'Z'}, {0x397, 'H'}, {0x399, 'I'}, {0x39A, 'K'}, {0x39C, 'M'},
+    {0x39D, 'N'}, {0x39F, 'O'}, {0x3A1, 'P'}, {0x3A4, 'T'}, {0x3A5, 'Y'}, {0x3A7, 'X'}, {0x3BF, 'o'},
+};
+
+bool cyrillic_or_greek(uint32_t c) { return (c >= 0x370 && c <= 0x3FF && c != 0x37E && c != 0x387) || (c >= 0x400 && c <= 0x52F); }
+
+uint32_t latin_twin(uint32_t c) {
+    for (const Twin& t : kTwins)
+        if (t.foreign == c) return t.latin;
+    return 0;
+}
+
+uint32_t foreign_twin(uint32_t c, bool greek) {
+    if (c == 'j' || c == 'J' || c == 's' || c == 'S') return 0;
+    for (const Twin& t : kTwins)
+        if (t.latin == c && (t.foreign < 0x400) == greek) return t.foreign;
+    return 0;
+}
+
+}  // namespace
+
+int foreign_only_letters(const std::string& text) {
+    int n = 0;
+    for (size_t i = 0; i < text.size();) {
+        const uint32_t c = utf8_next_cp(text, &i);
+        n += cyrillic_or_greek(c) && !latin_twin(c);
+    }
+    return n;
+}
+
+std::string one_script_words(const WordTable& table, const std::string& text, bool foreign_page) {
+    std::string out;
+    std::vector<uint32_t> w;
+    const auto end_word = [&]() {
+        int latin = 0, latin_only = 0, twins = 0, foreign = 0, greek = 0;
+        for (uint32_t c : w) {
+            if (cyrillic_or_greek(c)) {
+                (latin_twin(c) ? twins : foreign) += 1;
+                greek += c < 0x400;
+            } else if ((c < 0x80 && std::isalpha(static_cast<int>(c))) || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7)) {
+                ++latin;
+            }
+        }
+        const bool gr = 2 * greek > twins + foreign;
+        for (uint32_t c : w)
+            if (!cyrillic_or_greek(c) && ((c < 0x80 && std::isalpha(static_cast<int>(c))) || (c >= 0xC0 && c <= 0x24F)))
+                latin_only += !foreign_twin(c, gr);
+        std::string same, as_latin, as_foreign;
+        for (uint32_t c : w) {
+            put_utf8(c, &same);
+            const uint32_t l = latin_twin(c), f = foreign_twin(c, gr);
+            put_utf8(l ? l : c, &as_latin);
+            put_utf8(f ? f : c, &as_foreign);
+        }
+        w.clear();
+        if (twins + foreign == 0) {
+            out += same;
+        } else if (foreign > 0) {
+            out += latin > 0 && latin_only == 0 ? as_foreign : same;
+        } else if (latin > 0) {
+            const bool back = latin_only == 0 && foreign_page && word_evidence(table, as_latin).known < 0.5;
+            out += back ? as_foreign : as_latin;
+        } else {
+            const bool known_latin = word_evidence(table, as_latin).known >= 0.5;
+            const bool known_foreign = word_evidence(table, same).known >= 0.5;
+            out += !known_foreign && (foreign_page ? known_latin && twins >= 3 : true) ? as_latin : same;
+        }
+    };
+    for (size_t i = 0; i < text.size();) {
+        const uint32_t c = utf8_next_cp(text, &i);
+        // A hyphen or a slash may join words of two scripts ("Wi-Fi/мережа").
+        if (c <= 0x20 || c == '-' || c == '/' || c == 0xA0) {
+            end_word();
+            put_utf8(c, &out);
+        } else {
+            w.push_back(c);
+        }
+    }
+    end_word();
+    return out;
+}
+
+bool adds_accented_letters(const WordTable& table, const std::string& more, const std::string& less) {
+    std::vector<uint32_t> rest;
+    for (size_t i = 0; i < less.size();) {
+        const uint32_t l = table.fold(utf8_next_cp(less, &i));
+        if (l) rest.push_back(l);
+    }
+    size_t k = 0, added = 0;
+    for (size_t i = 0; i < more.size();) {
+        const uint32_t cp = utf8_next_cp(more, &i);
+        const uint32_t l = table.fold(cp);
+        if (!l) continue;
+        if (k < rest.size() && rest[k] == l)
+            ++k;
+        else if (cp < 0x80 || ++added > 1 + rest.size() / 2)
+            return false;
+    }
+    return added > 0 && rest.size() >= 3 && k == rest.size();
 }
 
 bool all_common_words(const WordTable& table, const std::string& text) {

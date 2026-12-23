@@ -62,6 +62,29 @@ WordEvidence word_evidence(const WordTable& table, const std::string& text);
 // letters or more.
 bool known_word_line(const WordTable& table, const std::string& text);
 
+// Natural log of the probability of the words of a line, `oov` minus 1 per letter for an unknown
+// word.  Digits and signs do not count.  False when there is no letter of the three scripts.
+bool word_line_score(const WordTable& table, const std::string& text, double oov, double* score);
+
+// The text without the accents of its Latin letters ("Requíred" -> "Required"); other letters stay.
+std::string without_accents(const WordTable& table, const std::string& text);
+
+// Both texts have the same letters, at least 3, when case, accents, spaces and signs are ignored.
+// Ħ matches H; Æ matches A, E or AE.
+bool same_letters(const WordTable& table, const std::string& a, const std::string& b);
+
+// Cyrillic and Greek letters that no Latin letter looks like ("Д", "и").
+int foreign_only_letters(const std::string& text);
+// Words that a Cyrillic or Greek reader wrote with look-alikes of Latin letters get one script:
+// "Соруright" -> "Copyright", "Baсильев" -> "Васильев". A word of look-alikes alone ("ТНЕ РЕАК")
+// stays when it is a known word. Otherwise it becomes Latin on a page without other Cyrillic or Greek
+// (foreign_page false); elsewhere only when it is a known word in Latin letters. Every character stays one character.
+std::string one_script_words(const WordTable& table, const std::string& text, bool foreign_page);
+
+// `more` has the letters of `less` and between them accented letters that `less` left out
+// ("MIÊNG" for "MING": a reader leaves out letters it does not know).
+bool adds_accented_letters(const WordTable& table, const std::string& more, const std::string& less);
+
 // The text is nothing but common words of the table, each followed by at most one of . , ! ?
 bool all_common_words(const WordTable& table, const std::string& text);
 

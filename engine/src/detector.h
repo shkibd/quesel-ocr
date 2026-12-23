@@ -37,6 +37,7 @@ struct DetSettings {
     double valley_box_thresh = 0.55;
     bool curved = false;        // keep polygon / mark curved lines (--det-curved)
     double curved_ratio = 0.78; // polygon area / minAreaRect area gate
+    double curved_rescue = 0.0; // min mean probability of the outline (--det-curved-rescue)
     int max_candidates = 1000;
     int min_size = 3;
     int limit_side_len = 736;   // DetResizeForTest defaults (yml has null)

@@ -121,7 +121,23 @@ void order_min_area_box(const std::vector<cv::Point2f>& pts_in, cv::Point2f out[
     *sside = std::min(rect.size.width, rect.size.height);
 }
 
-// Mean probability inside the polygon (PaddleOCR box_score_fast).
+// Mean probability inside a contour of any shape.
+float polygon_score(const float* bitmap, int w, int h, const std::vector<cv::Point>& poly) {
+    const cv::Rect r = cv::boundingRect(poly) & cv::Rect(0, 0, w, h);
+    if (r.empty()) return 0.f;
+    cv::Mat mask = cv::Mat::zeros(r.height, r.width, CV_8UC1);
+    cv::fillPoly(mask, std::vector<std::vector<cv::Point>>{poly}, cv::Scalar(1), 8, 0, cv::Point(-r.x, -r.y));
+    double sum = 0.0, count = 0.0;
+    for (int y = 0; y < r.height; ++y) {
+        const uchar* mrow = mask.ptr<uchar>(y);
+        const float* prow = bitmap + static_cast<size_t>(r.y + y) * static_cast<size_t>(w) + r.x;
+        for (int x = 0; x < r.width; ++x)
+            if (mrow[x]) sum += prow[x], count += 1.0;
+    }
+    return count > 0.0 ? static_cast<float>(sum / count) : 0.f;
+}
+
+// Mean probability inside the box (PaddleOCR box_score_fast).
 float box_score_fast(const float* bitmap, int w, int h, const cv::Point2f box[4]) {
     float min_x = box[0].x, max_x = box[0].x, min_y = box[0].y, max_y = box[0].y;
     for (int i = 1; i < 4; ++i) {
@@ -802,6 +818,7 @@ bool Detector::init(const std::string& dir, int threads, bool fp16, bool vulkan,
     set_.screen_landscape = opts.det_screen_landscape;
     set_.curved = opts.det_curved;
     set_.curved_ratio = opts.det_curved_ratio;
+    set_.curved_rescue = opts.det_curved_rescue;
 
     threads_ = threads > 0 ? threads : 1;
     net_.opt.num_threads = threads_;
@@ -1017,6 +1034,7 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         cv::Point2f pts[4];
         float score = 0.f;
         int group = -1;
+        bool rescue = false;  // only as a curved line
     };
     auto add_cand = [&](const Part& part) {
         const cv::Point2f* pts = part.pts;
@@ -1053,10 +1071,14 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         cand.curved = false;
         cand.group = part.group;
         const std::vector<cv::Point2f>& cpts = part.cpts;
-        if (set_.curved && set_.curved_ratio > 0.0 && cpts.size() > 4) {
+        const double max_fill = part.rescue ? 0.78 : set_.curved_ratio;
+        if ((set_.curved || part.rescue) && max_fill > 0.0 && cpts.size() > 4) {
             std::vector<cv::Point2f> approx;
             const double clen = cv::arcLength(cpts, true);
-            cv::approxPolyDP(cpts, approx, std::max(0.5, 0.01 * clen), true);
+            double eps = 0.01 * clen;
+            // A long thin line needs an outline that is fine for its height, not for its length.
+            if (part.rescue) eps = std::min(eps, 0.2 * 2.0 * cv::contourArea(cpts) / std::max(1.0, clen));
+            cv::approxPolyDP(cpts, approx, std::max(0.5, eps), true);
             if (approx.size() > 4) {
                 double parea = 0.0, pperim = 0.0;
                 poly_area_perimeter_vec(approx, &parea, &pperim);
@@ -1064,7 +1086,7 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
                 const double rect_area0 = static_cast<double>(rr0.size.width) *
                                           static_cast<double>(rr0.size.height);
                 if (pperim > 1e-6 && rect_area0 > 1e-6 &&
-                    parea / rect_area0 < set_.curved_ratio) {
+                    parea / rect_area0 < max_fill) {
                     const double distance = parea * set_.unclip_ratio / pperim;
                     std::vector<cv::Point2f> epoly;
                     if (offset_polygon(approx, distance, &epoly) && epoly.size() > 4) {
@@ -1095,7 +1117,7 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
                             const float sside_poly =
                                 std::min(rr.size.width, rr.size.height);
                             if (farea > 1e-6 && rect_area > 1e-6 &&
-                                farea / rect_area < set_.curved_ratio &&
+                                farea / rect_area < max_fill &&
                                 sside_poly >= static_cast<float>(set_.min_size + 2)) {
                                 cand.curved = true;
                                 cand.poly = std::move(imgpoly);
@@ -1105,6 +1127,7 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
                 }
             }
         }
+        if (part.rescue && !cand.curved) return;
         float min_x = cand.pts[0].x;
         float min_y = cand.pts[0].y;
         for (int i = 1; i < 4; ++i) {
@@ -1128,7 +1151,23 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         order_min_area_box(cpts, pts, &sside);
         if (sside < static_cast<float>(set_.min_size)) continue;
         const float score = box_score_fast(data, pw, ph, pts);
-        if (score < set_.box_thresh) continue;
+        if (score < set_.box_thresh) {
+            // A long curved line fills only a part of its box: the mean of the box is low although
+            // the detector is sure of the line. Judge the outline instead.
+            if (set_.curved_rescue <= 0.0 || cpts.size() < 5) continue;
+            const double area = cv::contourArea(cpts), len = cv::arcLength(cpts, true);
+            if (area < 1.0 || len * len < 24.0 * area) continue;  // under 4 times as long as high
+            const float ps = polygon_score(data, pw, ph, contours[ci]);
+            if (ps < static_cast<float>(set_.curved_rescue)) continue;
+            Part part;
+            part.cpts = std::move(cpts);
+            for (int i = 0; i < 4; ++i) part.pts[i] = pts[i];
+            part.score = ps;
+            part.group = ci;
+            part.rescue = true;
+            add_cand(part);
+            continue;
+        }
 
         std::vector<Part> parts;
         bool did_cut = false;

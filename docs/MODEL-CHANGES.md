@@ -1176,3 +1176,157 @@ Reported sets (nothing is tuned on them):
 | web_51nb (Chinese pages) | 0.6696 -> 0.6769 | 0.7016 -> 0.7079 | 0.7357 -> 0.7371 |
 | meme_hard | 0.8827 -> 0.9107 | 0.9005 -> 0.9249 | 0.9040 -> 0.9270 |
 | web_lang3 (63 languages) | 0.8270 | 0.8324 | 0.8351 |
+
+## 17. Script classifiers for display lettering (`models/script_cls_v5/`, `models/script_cls_v6/`; 23 Dec, on in all three profiles)
+
+The classifiers decide which reader a line goes to. They had seen text fonts only. On 2200 line crops of poster, meme and
+comic fonts that no training run has seen, the shipped ones were right for about half of the lines: "ŁÓDŹ" in Impact came
+out as Korean or Greek. `script_cls_v5` (10 classes, replaces `script_cls_v2`) and `script_cls_v6` (27 classes, replaces
+`script_cls_v4`) were trained further from the old 27-class weights, with display-font crops added to the old training data.
+
+| held-out display crops | shipped | new |
+|---|---:|---:|
+| 10 classes, all | 0.514 | 0.880 |
+| Latin | 0.55 | 0.90 |
+| Cyrillic | 0.49 | 0.84 |
+| Greek | 0.05 | 0.86 |
+| Korean | 0.57 | 0.90 |
+| Devanagari | 0.34 | 0.71 |
+| 27 classes, all | 0.472 | 0.828 |
+
+Same network and size (372 KB each; v5 has the wider channels 12, 24, 48, 72). Fonts: 79 open fonts from Google Fonts
+(OFL or Apache-2.0) and Noto; words: HPLT word lists (CC0); backgrounds: Open Images photos (CC BY 2.0).
+
+## 18. Readers for display lettering (`models/latd_rec/`, `models/cyrd_rec/`; 23 Dec, on in all three profiles)
+
+No reader of the set knew accented capitals in heavy fonts. They read "ŁÓDŹ" as "tODZ" or "LÓDZ" with a confidence below
+the filter, so the line vanished.
+
+* `latd_rec`: the PP-OCRv5 Latin reader, trained one more epoch on 360,000 generated lines: words with accents (half of
+  them, mostly capitals), the same words without accents, screen text; 79 display fonts plus Noto; outlines, shadows, gradients, photo
+  backgrounds, blur, JPEG. It is a second reader for unsure Latin lines (`--latin-check-rec`), not the first one.
+* `cyrd_rec`: the PP-OCRv5 Cyrillic reader, one epoch on 200,000 lines in 12 languages with Cyrillic letters and
+  English. It replaces `cyrillic_all_rec`. A second
+  stage from there (150,000 lines, more English and mixed lines, learning rate 1e-4, 2900 steps, 65 min) was better on web pages and
+  worse on handwriting. The pack in use is the average of the weights of both, which is the best
+  on web pages and keeps most of the gain on handwriting:
+
+  | `fast`, word F1 | shipped reader | stage 1 | stage 2 | average |
+  |---|---:|---:|---:|---:|
+  | web_lang | 0.8496 | 0.8732 | 0.8770 | 0.8808 |
+  | handwriting_ukrainian | 0.0697 | 0.1505 | 0.1157 | 0.1406 |
+
+Both keep network, dictionary and size (7.7 MB). Learning rate 2e-4, Colab L4, 5381 steps (2 h 20 min) and 3223 steps (75 min).
+
+Share of lines read without any error, generated held-out sets (stage 1; the averaged pack was only measured in the engine):
+
+| Cyrillic reader | before | after |
+|---|---:|---:|
+| letters outside the Russian alphabet, fonts never seen | 0.264 | 0.671 |
+| the same, fonts seen | 0.236 | 0.690 |
+| plain words, fonts never seen | 0.329 | 0.748 |
+| screen text | 0.735 | 0.831 |
+| long lines | 0.663 | 0.870 |
+
+The new Cyrillic reader has one weakness: it writes Latin capitals with Cyrillic look-alikes ("Соруright", all but the last
+letters Cyrillic). Rules in the engine keep it from Latin text: lines of unknown script (`other_symbol`) no longer go to
+the Cyrillic reader (`--rec-other_symbol`), a Latin line only becomes Cyrillic when the Cyrillic reading has known words or
+is the surer one, a reading that is mostly Latin letters goes to the Latin reader, and the letters of one word are written in
+one script.
+
+## 19. Second readings of single lines (engine change, 23 Dec, on in all three profiles)
+
+`--script-check`, `--line-route`, `--latin-check`, `--latin-check-lines`, `--revive-agree`; described in `engine/README.md`. They compare
+two readings of a line by known words (the word table), confidence and script probability. Further changes of the same kind:
+
+* On pages in Persian with Arabic lines, those lines keep Arabic letters and digits.
+* A page whose Arabic reading is unsure is tried with the Kurdish reader on its three longest lines; the word tables alone
+  missed Kurdish shop signs in display fonts.
+* A page in a script of the 27-class classifier (Khmer, Lao, Georgian and so on) takes that script for all its unsure lines, after its
+  reader has confirmed it on up to three lines. Icons (boxes as high as wide) no longer count as evidence.
+* Upside-down lines (`--revive-turned 0.9`, best and accurate). A line whose first reading was poor needed 0.95 after a second reading.
+  The first reading of an upside-down line is always poor, so good turned readings of 0.90 to 0.95 were dropped. The final gate showed it:
+  two phone numbers on a Kurdish sign were lost (`scene_kurdish`, `accurate`, 0.4694 -> 0.4600; with the rule 0.4701). On the eight
+  photo and document sets the rule changes two images in `best`: both gain correct lines, no wrong line appears.
+* A stray line in a script the page is not in, read below 0.5, is dropped: these were scribbles and pictures.
+
+## 20. Curved lines (engine change, 23 Dec, on in all three profiles)
+
+`--det-curved-rescue 0.6`, `--det-curved 1`, `--det-curved-bend 0.3`. The detector found long arcs, but the box score was
+taken over the upright rectangle around them, which is mostly background, so they were dropped. They are now scored inside
+their outline and read from a strip along a smooth centreline.
+
+**Gate of sections 17 to 20 together** (word F1 per image, release 2026.12.22.2 -> 2026.12.23). No set loses more than 0.002.
+
+| set | fast | best | accurate |
+|---|---:|---:|---:|
+| ar_ext_a | 0.7647 -> 0.7862 | 0.7799 -> 0.8014 | 0.7797 -> 0.8031 |
+| ckb_ext_a | 0.5243 -> 0.5468 | 0.5346 -> 0.5395 | 0.5288 -> 0.5344 |
+| ckb_practice | 0.9167 -> 0.9246 | 0.9167 -> 0.9246 | 0.9167 -> 0.9246 |
+| curved_totaltext | 0.4947 -> 0.5806 | 0.5897 -> 0.6426 | 0.5935 -> 0.6413 |
+| documents_forms_receipts | 0.8211 -> 0.8202 | 0.8572 -> 0.8569 | 0.8607 |
+| handwriting_english | 0.6587 -> 0.6616 | 0.7316 | 0.7342 |
+| handwriting_ukrainian | 0.0697 -> 0.1406 | 0.0739 -> 0.1441 | 0.0739 -> 0.1443 |
+| jp_ext_a | 0.4525 -> 0.4646 | 0.4892 -> 0.4947 | 0.4924 -> 0.4966 |
+| meme_scr | 0.9174 -> 0.9255 | 0.9326 -> 0.9428 | 0.9362 -> 0.9458 |
+| realdev | 0.7306 -> 0.7319 | 0.7349 -> 0.7347 | 0.7352 -> 0.7350 |
+| rico | 0.8641 -> 0.8665 | 0.8675 -> 0.8666 | 0.8673 -> 0.8659 |
+| scene_arabic | 0.6704 -> 0.6832 | 0.6894 -> 0.7005 | 0.6828 -> 0.6974 |
+| scene_japanese | 0.4791 -> 0.4911 | 0.5202 -> 0.5267 | 0.5273 -> 0.5323 |
+| scene_kurdish | 0.3982 -> 0.4122 | 0.4588 -> 0.4720 | 0.4694 -> 0.4701 |
+| scene_latin | 0.7012 -> 0.7237 | 0.7517 -> 0.7654 | 0.7513 -> 0.7687 |
+| scr_l_fhd_dark | 0.7083 -> 0.7260 | 0.7428 -> 0.7493 | 0.7489 -> 0.7537 |
+| scr_native | 0.7695 -> 0.7778 | 0.7947 -> 0.8001 | 0.7989 -> 0.8047 |
+| scr_p_fhd_blur | 0.7500 -> 0.7591 | 0.7691 -> 0.7751 | 0.7742 -> 0.7797 |
+| scr_p_fhd_dark | 0.7545 -> 0.7651 | 0.7744 -> 0.7845 | 0.7797 -> 0.7884 |
+| scr_p_fhd_dark_jpg | 0.7543 -> 0.7656 | 0.7739 -> 0.7822 | 0.7786 -> 0.7862 |
+| scr_p_fhd_feed | 0.7567 -> 0.7647 | 0.7791 -> 0.7854 | 0.7844 -> 0.7888 |
+| scr_p_fhd_post | 0.5442 -> 0.5669 | 0.5848 -> 0.5922 | 0.5890 -> 0.5958 |
+| scr_p_fhd_reshare | 0.6268 -> 0.6405 | 0.6673 -> 0.6760 | 0.6696 -> 0.6774 |
+| scr_p_fhd_small | 0.3853 -> 0.4082 | 0.4386 -> 0.4532 | 0.4433 -> 0.4569 |
+| scr_p_fhd_thumb | 0.5334 -> 0.5587 | 0.5838 -> 0.5961 | 0.5906 -> 0.6006 |
+| scr_p_hd_dark | 0.7250 -> 0.7504 | 0.7469 -> 0.7663 | 0.7535 -> 0.7714 |
+| scr_p_qhd_dark | 0.7579 -> 0.7697 | 0.7813 -> 0.7877 | 0.7865 -> 0.7923 |
+| scr_t_tab_dark | 0.7554 -> 0.7627 | 0.7792 -> 0.7872 | 0.7840 -> 0.7912 |
+| script_pages_armenian | 0.8594 -> 0.8608 | 0.8578 -> 0.8593 | 0.8563 -> 0.8577 |
+| script_pages_bengali | 0.9385 | 0.9385 | 0.9385 |
+| script_pages_ethiopic | 0.7230 -> 0.7487 | 0.7230 -> 0.7487 | 0.7217 -> 0.7474 |
+| script_pages_georgian | 0.9526 -> 0.9743 | 0.9550 -> 0.9743 | 0.9550 -> 0.9743 |
+| script_pages_gujarati | 0.9326 | 0.9326 | 0.9317 |
+| script_pages_gurmukhi | 0.8839 -> 0.8920 | 0.8839 -> 0.8920 | 0.8830 -> 0.8910 |
+| script_pages_hebrew | 0.6941 -> 0.6948 | 0.6941 -> 0.6948 | 0.6941 -> 0.6948 |
+| script_pages_kannada | 0.8638 | 0.8623 | 0.8609 |
+| script_pages_khmer | 0.5717 -> 0.5811 | 0.5717 -> 0.5804 | 0.5717 -> 0.5804 |
+| script_pages_lao | 0.3032 -> 0.3442 | 0.3032 -> 0.3442 | 0.3032 -> 0.3442 |
+| script_pages_malayalam | 0.8660 | 0.8660 | 0.8646 |
+| script_pages_myanmar | 0.6876 -> 0.6879 | 0.6863 | 0.6863 |
+| script_pages_oriya | 0.7463 | 0.7463 | 0.7441 |
+| script_pages_sinhala | 0.9643 -> 0.9735 | 0.9643 -> 0.9735 | 0.9627 -> 0.9719 |
+| script_pages_tamil | 0.9651 -> 0.9722 | 0.9651 -> 0.9722 | 0.9636 -> 0.9707 |
+| script_pages_telugu | 0.9086 -> 0.9092 | 0.9086 -> 0.9092 | 0.9086 -> 0.9092 |
+| script_pages_tibetan | 0.8512 | 0.8512 | 0.8512 |
+| video_cleartext | 0.3030 -> 0.3035 | 0.3004 -> 0.2987 | 0.2991 -> 0.2975 |
+| web_ara_dev | 0.6752 -> 0.6754 | 0.6759 -> 0.6740 | 0.6767 -> 0.6748 |
+| web_ara_test | 0.7425 -> 0.7423 | 0.7425 -> 0.7419 | 0.7432 -> 0.7425 |
+| web_clean | 0.8877 -> 0.8893 | 0.8930 -> 0.8950 | 0.8945 -> 0.8964 |
+| web_lang | 0.8496 -> 0.8808 | 0.8499 -> 0.8814 | 0.8502 -> 0.8819 |
+| web_lang2 | 0.8287 -> 0.8284 | 0.8297 -> 0.8289 | 0.8325 -> 0.8316 |
+| web_practice | 0.5896 -> 0.5914 | 0.6006 -> 0.6020 | 0.6079 -> 0.6093 |
+
+The mean gain over the 52 sets is 0.0125 (`fast`), 0.0094 (`best`) and 0.0089 (`accurate`). The largest losses are 0.0019 (`web_ara_dev` in `best` and
+`accurate`), 0.0017 (`video_cleartext`) and 0.0014 (`rico` in `accurate`).
+
+Reported sets (nothing is tuned on them):
+
+| reported set | fast | best | accurate |
+|---|---:|---:|---:|
+| meme_hard | 0.9107 -> 0.9176 | 0.9249 -> 0.9314 | 0.9270 -> 0.9335 |
+| real_bench300 | 0.7367 -> 0.7366 | 0.7385 -> 0.7373 | 0.7401 -> 0.7387 |
+| real_cts200 | 0.9039 -> 0.9183 | 0.9019 -> 0.9136 | 0.9008 -> 0.9117 |
+| web_51nb | 0.6769 -> 0.6804 | 0.7079 -> 0.7104 | 0.7371 -> 0.7385 |
+| web_lang3 | 0.8270 -> 0.8313 | 0.8324 -> 0.8365 | 0.8351 -> 0.8391 |
+
+The table of `fast` was measured just before `--revive-turned` was added. `fast` reads no line turned, so the option is not in its profile.
+The scoring of `web_51nb` found an output that was not valid UTF-8: the new look-alike rule wrote an emoji as three bytes. It is fixed there and in the
+older rule for Kurdish and Urdu letters, which had the same mistake. Afterwards that image is the only one that changed in `web_51nb`, and no
+line changed in `web_lang`, `web_lang2`, `jp_ext_a` and `realdev` (`fast` and `accurate`).

@@ -291,8 +291,9 @@ GT line crops.
 With the 27-class script classifier, pass `--script-cls models/script_cls_v3` and map
 the new classes to these directories, e.g. `--rec-tamil models/tess/tamil
 --rec-bengali models/tess/bengali` (one `--rec-<class>` per new script).  The
-detector-crop fine-tuned second classifier is `models/script_cls_v4` (used as
-`--script-cls-new models/script_cls_v4`; see `tools/script_cls/README.md`);
+detector-crop fine-tuned second classifier was `models/script_cls_v4`; since 23 December the profiles use
+`models/script_cls_v5` (10 classes) and `models/script_cls_v6` (27 classes), trained further with display
+fonts (used as `--script-cls models/script_cls_v5 --script-cls-new models/script_cls_v6`; see `tools/script_cls/README.md`);
 routed lines
 are recognised by Tesseract and scored by confidence times script share like the
 other per-script readers.  `--route-by-text 1` can re-read a line whose wrong-reader
@@ -351,6 +352,9 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--page-prior-strong N] [--cls-window A]
           [--word-table DIR] [--word-fix-weight F] [--word-fix-margin F] [--min-conf-words F]
           [--word-sure F]
+          [--script-check F] [--script-check-weight F] [--line-route F] [--line-route-keep F]
+          [--latin-check F] [--latin-check-accent F] [--latin-check-rec DIR] [--latin-check-lines N]
+          [--revive-agree 0|1] [--revive-turned F]
           [--word-space-bias F] [--word-space-min F] [--word-space-margin F] [--word-space-oov F]
           [--lang-route DIR] [--lang-rec LANG=DIR ...] [--lang-min-words N] [--lang-min-share F]
           [--flat-rec SCRIPT=DIR ...] [--flat-rec-share F]
@@ -366,7 +370,7 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--photo-first-scale F] [--photo-small-px F] [--photo-max-flat F]
           [--pixel-budget N] [--det-thresh F] [--det-box-thresh F]
           [--det-unclip-ratio F] [--crop-margin F] [--det-curved 0|1]
-          [--det-curved-ratio F] [--det-curved-dual 0|1]
+          [--det-curved-ratio F] [--det-curved-dual 0|1] [--det-curved-rescue P] [--det-curved-bend B]
           [--det-unclip-x F] [--det-unclip-x-ar F]
           [--det-valley-cut 0|1] [--det-valley-depth F] [--det-valley-prom F]
           [--det-valley-min-w F] [--det-valley-min-ar F] [--det-valley-angle F]
@@ -611,6 +615,58 @@ default so the default pipeline keeps parity):
     character has at least probability F.
   Lines read by Tesseract are not touched. `ImageResult::word_spaces_inserted` and `words_fixed` count the
   edits; `QUESEL_OCR_DEBUG_LINES=1` prints every changed line. Default scheduler only (not `--sched-legacy`).
+* Second readings of single lines (all off by default, on in the profiles; they need `--word-table` and the
+  default scheduler; `QUESEL_OCR_DEBUG_CHECK=1` prints every comparison):
+  * `--script-check F` (0.1): Cyrillic and Greek capitals look like Latin ones and the base reader is sure of
+    its look-alikes ("HAWA" for "НАША"). A Latin line without known words whose Cyrillic or Greek probability
+    is at least F (0.3 F when the page is mostly in that script) is read by that script's reader too. The word
+    scores of both readings, `--script-check-weight` (1.5) times the log ratio of the script probabilities and
+    the confidences decide. A line that was read as Cyrillic or Greek goes back to the base reading only when
+    that one consists of real Latin words. A line that stays in Cyrillic or Greek without known words is read
+    by the other of the two as well and taken from there when at least half of its words are known ("Аптека"
+    was read as "Απτεκα"). A foreign reading of fewer than five letters needs a much better score unless the
+    page is in that script ("OPO" on a boarding pass is not Greek).
+  * `--line-route F` (0.65): on a page that the base reader reads well, a line in a script it cannot read
+    (probability at least F) goes to that script's reader when the base confidence is below
+    `--line-route-keep` (0.9). The surer reading stays. Before, a Korean caption on an English poster was lost.
+  * `--latin-check F` (0.9) with `--latin-check-rec DIR` (default `--rec-latin`): a Latin line of three letters
+    or more below F, and one with accents, odd capitals ("iSTANBUL") or unknown words below
+    `--latin-check-accent` (1.01, unknown words at most 0.98), is read by a second Latin reader. With the same
+    letters its accents are taken (for lines in capitals or that had accents already), otherwise the word
+    scores and the confidences decide. A second reading that only adds accented letters is taken too ("MIÊNG"
+    for "MING"). Accents of a sure reading are dropped when the word is known without them. Runs after the
+    cascade.
+  * `--latin-check-lines N` (0 = off, 12 in the profiles): on a page with more than N boxes only lines of four
+    letters or more, without known words, with a confidence of 0.5 to 0.9 are read again. Dense pages have many
+    short names and codes that a second reading does not improve.
+  * `--revive-agree 1`: a line under `--min-conf` stays when two readers gave the same letters (at least three,
+    without case and accents) and its confidence is 0.6 or more.
+  * `--revive-turned 0.9` (best and accurate): a line found upside down. `--cascade-revive-conf` asks 0.95 of a
+    line whose first reading was poor, and that of an upside-down line always is. The turned reading counts like a
+    first one when it has this confidence, is at least 0.15 surer than before and has four letters or digits.
+  * With `--script-check` on, a reading that lost more than half of the letters that another reader saw is not
+    taken: a reader gives blanks, with a high confidence, for letters it cannot write ("+1 ()," for
+    "UTC+1 (CET), лети").
+  * Page script: when at least a quarter of the lines (three or more) look like one of the scripts of
+    `--script-cls-new`, that script becomes the script of the page. Its reader first reads up to three clear
+    lines and has to be sure of its letters (mean confidence 0.5; 0.2 when most lines are in the script with a
+    mean probability of 0.9), otherwise the lines keep their old class. Joined handwriting looked like Sinhala
+    before this check. Boxes about as high as wide on pages with more than three lines are icons and no
+    evidence for a script.
+  * Latin handwriting that went to the Cyrillic or Greek reader: a reading below 0.9 that is mostly Latin
+    letters goes to the Latin reader, which has to be as sure; a reading below 0.85 without known words is
+    compared with the Latin reader's by words.
+  * Look-alike letters: the letters of one word are all written in one script ("Соруright" with Cyrillic
+    letters becomes "Copyright"), and on a page without other Cyrillic or Greek text a line made only of
+    look-alikes is written in Latin unless it is a known Cyrillic word.
+  * Kurdish signs: when the word tables leave a page with the Arabic reader although that reader is unsure, the
+    Kurdish reader tries the three longest lines. It takes the page when its mean confidence is at least 0.75 and
+    either two of the lines hold Sorani letters and it gains 0.03, or one does and it gains 0.1, unless the reader
+    of the other Arabic-script languages is as sure or the text holds letters of Urdu or its relatives.
+  * Stray lines: a line in a script the page is not in, read below 0.5 and without known words, is dropped unless
+    the classifier gives that script 0.8 or more.
+* `--rec-other_symbol DIR`: reader for lines of the class `other_symbol` (digits, signs, icons). The profiles
+  name the base reader; without the option they go to the reader the class table names.
 * `--lang-route DIR` with `--lang-rec LANG=DIR` (off by default): page language rule for
   languages whose letters the base reader cannot write or often gets wrong (shipped:
   Vietnamese, Azerbaijani, Romanian, Turkish).
@@ -987,6 +1043,13 @@ also read as its ordinary flat quad crop with the same final reader
 boxes use the geometry of the chosen crop.  The output line box remains the
 4-point minAreaRect quad (the JSONL schema has four line corners); with
 `--det-curved 0` the output is identical to the default pipeline.
+`--det-curved-rescue P` (off by default, 0.6 in the profiles): the box score is the mean text probability
+inside the upright rectangle, and most of the rectangle around an arc is background, so long arcs failed it
+and got no box at all. A contour at least four times as long as high is kept as a curved line when the mean
+probability inside its own outline is P or more.
+`--det-curved-bend B` (0 = off, 0.3 in the profiles): the strip follows a smooth centreline (a cubic fitted to
+the middle of the outline, up to 48 columns) instead of the sampled outline, and a line whose centreline
+leaves the straight line by less than B text heights keeps its ordinary crop.
 
 Screen/UI line segmentation (all off by default;):
 

@@ -82,6 +82,53 @@ double interp_linear(const std::vector<double>& x, const std::vector<double>& y,
     return y[i - 1] + f * (y[i] - y[i - 1]);
 }
 
+// The middle of a curved line as a cubic t(s), and the height of the line across it.
+struct SmoothLine {
+    double s0 = 0.0, half = 1.0;  // s = s0 + half * x
+    double a[4] = {0.0, 0.0, 0.0, 0.0};
+    double height = 0.0;
+    double at(double s) const {
+        const double x = (s - s0) / half;
+        return a[0] + x * (a[1] + x * (a[2] + x * a[3]));
+    }
+    double slope(double s) const {
+        const double x = (s - s0) / half;
+        return (a[1] + x * (2.0 * a[2] + x * 3.0 * a[3])) / half;
+    }
+};
+
+// False when the line is not such a curve (a wave, two lines in one outline).
+bool fit_smooth_line(const std::vector<double>& s, const std::vector<double>& top,
+                     const std::vector<double>& bottom, SmoothLine* line) {
+    const int n = static_cast<int>(s.size());
+    if (n < 16 || s.back() - s.front() < 4.0) return false;
+    line->s0 = 0.5 * (s.front() + s.back());
+    line->half = 0.5 * (s.back() - s.front());
+    cv::Mat A(4, 4, CV_64F, cv::Scalar(0.0)), b(4, 1, CV_64F, cv::Scalar(0.0)), x;
+    for (int i = 0; i < n; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        const double q = (s[k] - line->s0) / line->half, m = 0.5 * (top[k] + bottom[k]);
+        const double p[4] = {1.0, q, q * q, q * q * q};
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) A.at<double>(r, c) += p[r] * p[c];
+            b.at<double>(r, 0) += p[r] * m;
+        }
+    }
+    if (!cv::solve(A, b, x, cv::DECOMP_CHOLESKY)) return false;
+    for (int r = 0; r < 4; ++r) line->a[r] = x.at<double>(r, 0);
+    std::vector<double> h;
+    double err = 0.0;
+    for (size_t k = 0; k < s.size(); ++k) {
+        const double d = line->slope(s[k]), e = 0.5 * (top[k] + bottom[k]) - line->at(s[k]);
+        if (std::fabs(d) > 1.2) return false;
+        err += e * e;
+        h.push_back((bottom[k] - top[k]) / std::sqrt(1.0 + d * d));
+    }
+    std::nth_element(h.begin(), h.begin() + static_cast<std::ptrdiff_t>(h.size() / 2), h.end());
+    line->height = h[h.size() / 2];
+    return line->height > 2.0 && std::sqrt(err / n) < 0.15 * line->height;
+}
+
 bool matrix_to_array(const cv::Mat& m, std::array<double, 9>* out) {
     if (m.rows != 3 || m.cols != 3) return false;
     cv::Mat d;
@@ -133,7 +180,7 @@ Point CurvedStrip::map(double x, double y) const {
 }
 
 bool make_curved_strip(const cv::Mat& img, const std::vector<cv::Point2f>& poly,
-                       const std::array<cv::Point2f, 4>& quad, double margin,
+                       const std::array<cv::Point2f, 4>& quad, double margin, double min_bend,
                        cv::Mat* crop, CurvedStrip* map) {
     if (!crop || !map || img.empty() || poly.size() < 4) return false;
     std::vector<P2> pts;
@@ -283,8 +330,41 @@ bool make_curved_strip(const cv::Mat& img, const std::vector<cv::Point2f>& poly,
     int N = static_cast<int>(std::lround(total_len / denom));
     N = std::max(8, std::min(16, N));
 
-    std::vector<P2> top_st(static_cast<size_t>(N)), bot_st(static_cast<size_t>(N));
-    for (int k = 0; k < N; ++k) {
+    std::vector<P2> top_st, bot_st;
+    // One smooth curve through the middle of the line: the columns of the strip stand upright on
+    // it, so letters do not lean, and the ends of the line are kept.
+    SmoothLine curve;
+    const bool fits = fit_smooth_line(sv, tv, bv, &curve);
+    if (min_bend > 0.0) {
+        const double c0 = curve.at(sv.front()), c1 = curve.at(sv.back());
+        double bend = 0.0;
+        for (double s : sv)
+            bend = std::max(bend, std::fabs(curve.at(s) - c0 - (c1 - c0) * (s - sv.front()) / (sv.back() - sv.front())));
+        if (!fits || bend < min_bend * curve.height) return false;
+    }
+    if (fits) {
+        N = std::max(8, std::min(48, static_cast<int>(std::lround(total_len / curve.height))));
+        const int fine = 256;
+        std::vector<double> fs(static_cast<size_t>(fine)), fc(static_cast<size_t>(fine), 0.0);
+        for (int k = 0; k < fine; ++k) {
+            const size_t i = static_cast<size_t>(k);
+            fs[i] = s_min + span * static_cast<double>(k) / static_cast<double>(fine - 1);
+            if (k > 0) fc[i] = fc[i - 1] + std::hypot(fs[i] - fs[i - 1], curve.at(fs[i]) - curve.at(fs[i - 1]));
+        }
+        for (int k = 0; k < N; ++k) {
+            const double sk = interp_linear(fc, fs, fc.back() * static_cast<double>(k) / static_cast<double>(N - 1));
+            const double d = curve.slope(sk), c = curve.at(sk), l = std::sqrt(1.0 + d * d);
+            const double nx = -d / l * 0.5 * curve.height, ny = 0.5 * curve.height / l;
+            top_st.emplace_back(static_cast<float>(sk - nx), static_cast<float>(c - ny));
+            bot_st.emplace_back(static_cast<float>(sk + nx), static_cast<float>(c + ny));
+        }
+    }
+    const bool smooth = !top_st.empty();
+    if (!smooth) {
+        top_st.resize(static_cast<size_t>(N));
+        bot_st.resize(static_cast<size_t>(N));
+    }
+    for (int k = 0; !smooth && k < N; ++k) {
         const double target = total_len * static_cast<double>(k) / static_cast<double>(N - 1);
         double s_at;
         if (target <= 0.0) s_at = sv.front();
@@ -337,7 +417,7 @@ bool make_curved_strip(const cv::Mat& img, const std::vector<cv::Point2f>& poly,
         const double lb = dist2d(seg.img[3], seg.img[2]);
         const double maxlen = std::max(lt, lb);
         if (!(maxlen > 0.5)) return false;
-        seg.w = std::max(1, static_cast<int>(maxlen));
+        seg.w = std::max(1, static_cast<int>(std::lround(maxlen)));
         // Reject folded/degenerate segment quads.
         const double area = std::fabs(shoelace(seg.img, 4));
         if (!(area > 0.25) || !std::isfinite(area)) return false;

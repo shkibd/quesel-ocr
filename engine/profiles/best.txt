@@ -39,7 +39,9 @@
 --rec-latin v5_packs_ip/ocr-latin
 --rec-kana v6_small_rec_fg
 --rec-hangul v5_packs_ip/ocr-korean
---rec-cyrillic cyrillic_all_rec
+--rec-cyrillic cyrd_rec
+# digits, signs and icons: the base reader (the Cyrillic reader writes Latin letters as look-alikes)
+--rec-other_symbol v6_tiny_rec_fg
 --rec-arabic v5_packs_ip/ocr-arabic
 --rec-greek v5_packs_ip/ocr-greek
 --rec-thai v5_packs_ip/ocr-thai
@@ -74,8 +76,8 @@
 --ckb-route-lex lex_ckb_v1
 
 # script classifiers
---script-cls script_cls_v2
---script-cls-new script_cls_v4
+--script-cls script_cls_v5
+--script-cls-new script_cls_v6
 --cls-new-thresh 0.3
 --cls-new-page-thresh 0.5
 --top2-page-evidence 1
@@ -126,6 +128,26 @@
 # word table (docs/MODEL-CHANGES.md, "Word table"): puts back spaces the reader dropped and
 # replaces unknown words by known ones the reader nearly chose; costs no extra network time
 --word-table word_table_v1
+
+# second readings of single lines (docs/MODEL-CHANGES.md, "Second readings of single lines")
+# Cyrillic and Greek capitals that the base reader took for Latin ones
+--script-check 0.1
+# a line in another script on a page of base-reader text
+--line-route 0.65
+# unsure Latin lines, and accented capitals of display fonts
+--latin-check 0.9
+--latin-check-rec latd_rec
+--latin-check-lines 12
+# an unsure line stays when two readers gave the same letters
+--revive-agree 1
+# an upside-down line counts like any other once it is read the right way up
+--revive-turned 0.9
+
+# curved lines: scored inside their outline, read along a smooth centreline
+--det-curved 1
+--det-curved-ratio 0.78
+--det-curved-rescue 0.6
+--det-curved-bend 0.3
 
 # Arabic-script word spacing (ar33): space-only corrector with the HPLT Arabic
 # word table

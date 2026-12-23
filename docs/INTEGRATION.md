@@ -1,7 +1,10 @@
 # Integrating quesel-ocr into an Android app
 
-State: 22 Dec 2026 (models release 2026.12.22). Drops keep the same API and profile files and only change models, flags and
-engine internals. New in this drop (`docs/MODEL-CHANGES.md`, "Full re-check"): a **crash fix that every
+State: 23 Dec 2026 (models release 2026.12.23). Drops keep the same API and profile files and only change models, flags and
+engine internals. New on 23 December (`docs/MODEL-CHANGES.md`, sections 17-20): text in display fonts is read, not dropped
+("ŁÓDŹ" in Impact), with two new script classifiers, a second Latin reader and a new Cyrillic reader; curved lines get a box;
+pages in Kurdish, Khmer, Lao and other scripts go to the right reader more often; characters of four bytes (emoji) come out as
+valid UTF-8. New on 22 December (`docs/MODEL-CHANGES.md`, "Full re-check"): a **crash fix that every
 integration needs** (OpenCV resize, section 2), a better photo detector in `best`, a full Cyrillic
 reader, page-language readers for Vietnamese, Azerbaijani, Romanian and Turkish, Tesseract for
 Devanagari pages, a new reader for Persian, Urdu, Pashto, Sindhi and Uyghur pages, and script routing that no longer leaves whole pages with the wrong reader.
@@ -135,30 +138,30 @@ run as before. Run the probe with the hint on (the default): on the Tensor G4 it
 default layout, which is faster than pinning once the hint is on. CLI: `--perf-hint 0|1|2`,
 `--perf-hint-target-ms MS`, `--perf-hint-tick-ms MS`.
 
-Accuracy (word F1 per image, measured on the host, 22 Dec evening build; set names are the maintainers'
+Accuracy (word F1 per image, measured on the host, release 2026.12.23; set names are the maintainers'
 evaluation sets, not published; phone results are within about 0.005):
 
 | set | fast | best | accurate |
 |---|---:|---:|---:|
-| screenshots (realdev, 240) | 0.7306 | 0.7349 | 0.7352 |
-| app screens (rico, 134) | 0.8641 | 0.8675 | 0.8673 |
-| hard memes (meme_hard, 240, synthetic) | 0.9107 | 0.9249 | 0.9270 |
-| Chinese web pages (web_51nb, 62) | 0.6769 | 0.7079 | 0.7371 |
-| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8496 | 0.8499 | 0.8502 |
-| web pages, 28 languages (web_lang2, 56) | 0.8287 | 0.8297 | 0.8325 |
-| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7425 | 0.7425 | 0.7432 |
-| held-out screens (bench300) | 0.7367 | 0.7385 | 0.7401 |
-| held-out multi-script (cts200) | 0.9039 | 0.9019 | 0.9008 |
-| Latin street photos (scene_latin, 40) | 0.7012 | 0.7517 | 0.7513 |
-| Arabic scene photos | 0.6704 | 0.6894 | 0.6828 |
-| Japanese scene photos | 0.4791 | 0.5202 | 0.5273 |
-| Kurdish scene photos (scene_kurdish) | 0.3982 | 0.4588 | 0.4694 |
-| memes on phone screens (meme_scr, 120) | 0.9174 | 0.9326 | 0.9362 |
-| reshared posts, half size (190) | 0.5442 | 0.5848 | 0.5890 |
-| documents, forms, receipts (40) | 0.8211 | 0.8572 | 0.8607 |
-| English handwriting (40) | 0.6587 | 0.7317 | 0.7343 |
+| screenshots (realdev, 240) | 0.7319 | 0.7347 | 0.7350 |
+| app screens (rico, 134) | 0.8665 | 0.8666 | 0.8659 |
+| hard memes (meme_hard, 240, synthetic) | 0.9176 | 0.9314 | 0.9335 |
+| Chinese web pages (web_51nb, 62) | 0.6804 | 0.7104 | 0.7385 |
+| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8808 | 0.8814 | 0.8819 |
+| web pages, 28 languages (web_lang2, 56) | 0.8284 | 0.8289 | 0.8316 |
+| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7423 | 0.7419 | 0.7425 |
+| held-out screens (bench300) | 0.7366 | 0.7373 | 0.7387 |
+| held-out multi-script (cts200) | 0.9183 | 0.9136 | 0.9117 |
+| Latin street photos (scene_latin, 40) | 0.7237 | 0.7654 | 0.7687 |
+| Arabic scene photos | 0.6832 | 0.7005 | 0.6974 |
+| Japanese scene photos | 0.4911 | 0.5267 | 0.5323 |
+| Kurdish scene photos (scene_kurdish) | 0.4122 | 0.4720 | 0.4701 |
+| memes on phone screens (meme_scr, 120) | 0.9255 | 0.9428 | 0.9458 |
+| reshared posts, half size (190) | 0.5669 | 0.5922 | 0.5958 |
+| documents, forms, receipts (40) | 0.8202 | 0.8569 | 0.8607 |
+| English handwriting (40) | 0.6616 | 0.7316 | 0.7342 |
 
-Every set, old against new: `docs/MODEL-CHANGES.md`, section 16.
+Every set, old against new: `docs/MODEL-CHANGES.md`, section 20.
 
 Speed and memory per phone: section 6.
 
@@ -171,12 +174,13 @@ first time a page needs them, so the app can ship a core set and download the re
 |---|---:|---|---|
 | v6_tiny_det_fg | 1.7 | always (line detector) | Apache-2.0 (PaddleOCR PP-OCRv6), graph changed |
 | v6_tiny_rec_fg | 4.2 | always (Latin, Chinese, Japanese kanji, digits) | Apache-2.0, graph changed |
-| script_cls_v2, script_cls_v4 | 0.6 | always (script of each line) | ours, trained on Tatoeba text (CC BY 2.0 FR) rendered with OFL fonts |
+| script_cls_v5, script_cls_v6 | 0.7 | always (script of each line; replace script_cls_v2 and v4) | ours, trained on Tatoeba text (CC BY 2.0 FR) and HPLT words (CC0) rendered with OFL and Apache-2.0 fonts over Open Images photos (CC BY 2.0) |
 | textline_ori_x025 | 0.9 | best, accurate | Apache-2.0 (PaddleOCR) |
 | v6_small_rec_fg | 20.2 | Japanese kana pages; re-reads in best/accurate | Apache-2.0, graph changed |
 | v5_packs_ip/ocr-latin | 7.6 | accented Latin languages | Apache-2.0, graph changed |
 | v5_packs_ip/ocr-{arabic,devanagari,greek,thai} | 7.4-7.6 each | that script | Apache-2.0, graph changed |
-| cyrillic_all_rec | 7.7 | Cyrillic (all languages; replaces v5_packs_ip/ocr-cyrillic) | Apache-2.0 (PaddleOCR `cyrillic_PP-OCRv5_mobile_rec`), graph changed |
+| cyrd_rec | 7.7 | Cyrillic (all languages; replaces cyrillic_all_rec) | ours, fine-tuned from PaddleOCR `cyrillic_PP-OCRv5_mobile_rec` (Apache-2.0) on HPLT words (CC0), OFL and Apache-2.0 fonts, Open Images photos (CC BY 2.0) |
+| latd_rec | 7.7 | second reading of unsure Latin lines: accented capitals and display fonts (all profiles; optional) | ours, fine-tuned from PaddleOCR `latin_PP-OCRv5_mobile_rec` (Apache-2.0), same data |
 | lang_route_v3 | 0.04 | page language (all profiles; optional) | ours, word lists from Tatoeba (CC BY 2.0 FR) and Wikipedia word counts |
 | tess_vie | 0.5 | Vietnamese pages | Apache-2.0 (tessdata_fast) |
 | tess_devanagari | 18 | Devanagari web pages and screens (photos use v5_packs_ip/ocr-devanagari) | Apache-2.0 (tessdata_fast) |
@@ -209,6 +213,20 @@ about 6 MB) before the first read, start the engine, and fetch the rest in the b
 when `ImageResult::missing_models` names a directory, then call `init()` again.
 
 ## 6. Speed and memory per phone
+
+**Release 2026.12.23 (lines without the right reader, display fonts, curved text) against 2026.12.22.2.** Tensor G4, p50 / mean ms
+per image, same phone, order ABBA, average of the two runs (`accurate`: one run each):
+
+| set | `fast` | `best` | `accurate` |
+|---|---|---|---|
+| realdev (screens) | 120 / 151 -> 127 / 158 | 252 / 299 -> 250 / 299 | 465 / 550 -> 451 / 538 |
+| memes on screens | 252 / 312 -> 300 / 343 | - | - |
+| scene_latin (photos) | 220 / 290 -> 240 / 305 | - | - |
+
+Screens cost `fast` about 5 % and `best` nothing; memes cost 10 % on average because more of their text is read. The realdev times are from
+a build a few hours older than the final one; in a repeat with the final build the phone warmed up during the runs and the order of the two
+builds changed from pair to pair (`fast` mean 140 -> 147, then 164 -> 199; `best` 345 -> 358, then 349 -> 327). The other phones have not been
+measured with this build.
 
 **Release 2026.12.22.2 (word table, second look for missed text) against 2026.12.22.** p50 / mean ms per image,
 same phone, order ABBA, average of the two runs. Snapdragon times include decoding the image file, Exynos times do not.
@@ -310,7 +328,9 @@ and CJK stays near the screenshot numbers.
 
 ## 7. Known limits
 
-- Japanese and Arabic scene photos (0.52 and 0.67) and curved or stylised Latin (0.58) are the weakest sets.
+- Handwritten Ukrainian (0.14), Japanese scene photos (0.53), curved or stylised Latin (0.64) and Arabic scene photos (0.70) are the weakest sets.
+- Single digits that stand alone (line numbers, row numbers) often get no box, more so in `best` than in `fast`.
+- Line ends on round objects, Cyrillic handwriting and lines with two scripts lose letters.
 - On a Snapdragon 845 phone the best profile's median on screenshots is about 350 ms; fast is about 190 ms.
 - Measured chips: Snapdragon 662, 845 and 865, Dimensity 6100+, Exynos 850, Tensor G4. Recent flagships (Snapdragon 8 Gen/Elite,
   Dimensity 9xxx, Exynos 2xxx) are not measured: use `probe_cpu_layout` there.

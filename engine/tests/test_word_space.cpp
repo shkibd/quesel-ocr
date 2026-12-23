@@ -25,7 +25,7 @@ static void write_table(const std::string& path, const std::map<std::string, dou
     std::ofstream f(path, std::ios::binary);
     auto put = [&](const auto& v) { f.write(reinterpret_cast<const char*>(&v), sizeof(v)); };
     f.write("OCRWS01\n", 8);
-    put(uint32_t{52});
+    put(uint32_t{58});
     put(static_cast<uint32_t>(h.size()));
     put(8.f);
     for (int up = 1; up >= 0; --up)
@@ -33,6 +33,11 @@ static void write_table(const std::string& path, const std::map<std::string, dou
             put(static_cast<uint16_t>(up ? c - 32 : c));
             put(static_cast<uint16_t>(c));
         }
+    const uint16_t accents[6][2] = {{0xC6, 0xE6}, {0xD3, 'o'}, {0x126, 0x127}, {0x141, 'l'}, {0x179, 'z'}, {0x17A, 'z'}};
+    for (const auto& a : accents) {
+        put(a[0]);
+        put(a[1]);
+    }
     for (const auto& w : h) put(w.first);
     for (const auto& w : h) put(static_cast<int8_t>(w.second));
 }
@@ -82,6 +87,26 @@ int main() {
     std::string err;
     CHECK(!t.load(dir + "/none", &err));
     CHECK(t.load(dir, &err));
+
+    // Score of a line: known words count with their frequency, unknown ones with oov - letters.
+    double score = 0.0;
+    CHECK(word_line_score(t, "Send 12 back!", -15.0, &score) && std::fabs(score + 15.0) < 0.2);
+    CHECK(word_line_score(t, "HAWA", -15.0, &score) && std::fabs(score + 19.0) < 1e-6);
+    CHECK(!word_line_score(t, "12:30", -15.0, &score));
+    CHECK(same_letters(t, "\u0141\u00d3D\u0179", "Lodz!") && same_letters(t, "SO  WHAT", "so what"));
+    CHECK(without_accents(t, "\u0141\u00d3D\u0179 \u017a \u041d\u0410 1!") == "LODZ z \u041d\u0410 1!");
+    CHECK(without_accents(t, "AN\u00d0 \u0126\u0127\u00f0") == "AND Hhd");
+    // Look-alike letters: one script per word.
+    CHECK(one_script_words(t, "\u0421\u043e\u0440\u0443right 1", true) == "Copyright 1");
+    CHECK(one_script_words(t, "Ba\u0441\u0438\u043b\u044ceB", true) == "\u0412\u0430\u0441\u0438\u043b\u044c\u0435\u0412");
+    CHECK(one_script_words(t, "\u0422\u041d\u0415 X\u0418", false) == "THE \u0425\u0418");
+    CHECK(one_script_words(t, "\u0422\u041d\u0420", true) == "\u0422\u041d\u0420" && foreign_only_letters("\u0422\u0438 a") == 1);
+    CHECK(same_letters(t, "MILIT\u00c6R", "militer") && same_letters(t, "MILITAER", "MILIT\u00c6R"));
+    CHECK(same_letters(t, "\u0126DEJN", "HDEJN") && !same_letters(t, "MILIT\u00c6R", "MILITOR") &&
+          !same_letters(t, "MILIT\u00c6", "MILIT"));
+    CHECK(adds_accented_letters(t, "G\u00d3RKA", "GRKA") && !adds_accented_letters(t, "GORKA", "GRKA") &&
+          !adds_accented_letters(t, "GRKA", "GRKA") && !adds_accented_letters(t, "G\u00d3R", "GRKA"));
+    CHECK(!same_letters(t, "to", "to") && !same_letters(t, "HAWA", "HAVA"));
 
     int spaces = 0, fixed = 0;
     // The reader dropped the spaces but saw a trace of them.
@@ -137,6 +162,9 @@ int main() {
     CHECK(!known_word_line(t, "who love i"));           // no long word
     CHECK(!known_word_line(t, "monday qwrtzx plmokn"));  // mostly unknown
     CHECK(!known_word_line(t, "") && !known_word_line(t, "'"));
+    // Characters of four bytes come out as they went in.
+    CHECK(without_accents(t, "a\U0001F60B") == "a\U0001F60B");
+    CHECK(one_script_words(t, "\u0421\u043E\u0440\u0443right \U0001F60B\U00020BB7", false) == "Copyright \U0001F60B\U00020BB7");
     std::filesystem::remove_all(dir);
     if (!fails) std::printf("word space ok\n");
     return fails ? 1 : 0;
