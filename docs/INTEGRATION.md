@@ -15,7 +15,7 @@ Devanagari pages, a new reader for Persian, Urdu, Pashto, Sindhi and Uyghur page
   Runs on the CPU with ncnn (fp16 on ARMv8.2+), Android arm64-v8a, API 28+.
 - `engine/profiles/{fast,best,accurate}.txt`: the tuned settings (section 4).
 - Model directories (section 5), downloadable from the GitHub release named in
-  `models/manifest.json`: 160 MB of zip archives for all three profiles (230 MB unpacked),
+  `models/manifest.json`: 173 MB of zip archives for all three profiles (255 MB unpacked),
   including 116 MB (unpacked) of Tesseract LSTM readers (17 scripts PaddleOCR does not cover, Devanagari pages, Vietnamese).
 - `docs/MODEL-CHANGES.md`: every change made to a model, with results.
 - `engine/README.md`: every option and the design notes behind it.
