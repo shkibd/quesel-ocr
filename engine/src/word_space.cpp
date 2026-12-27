@@ -1,6 +1,7 @@
 #include "word_space.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -507,6 +508,58 @@ bool WordTable::score(const std::string& folded, double* s) const {
     if (it == hashes_.end() || *it != h) return false;
     *s = static_cast<double>(scores_[static_cast<size_t>(it - hashes_.begin())]) / scale_;
     return true;
+}
+
+void degree_signs(RecOutcome* oc) {
+    if (!oc->ok || oc->text.size() < 2) return;
+    const std::string ring = "\xC2\xB0";
+    // Turns the rings of a row of characters into one degree sign each; returns the characters to delete.
+    const auto fix = [&](std::vector<std::string*> at) {
+        std::vector<size_t> gone;
+        const size_t n = at.size();
+        const auto digit = [&](size_t k) { return at[k]->size() == 1 && (*at[k])[0] >= '0' && (*at[k])[0] <= '9'; };
+        const auto alnum = [&](size_t k) { return at[k]->size() > 1 || std::isalnum(static_cast<unsigned char>((*at[k])[0])); };
+        for (size_t k = 0; k < n; ++k) {
+            // A ring before the one-character signs of Celsius and Fahrenheit is the ring of that sign read twice.
+            if (*at[k] == ring && k + 1 < n && (*at[k + 1] == "\xE2\x84\x83" || *at[k + 1] == "\xE2\x84\x89")) {
+                gone.push_back(k++);
+                continue;
+            }
+            size_t e = k;
+            while (e < n && e < k + 2 && (*at[e] == "o" || *at[e] == ring)) ++e;
+            if (e == k || e >= n || (*at[e] != "C" && *at[e] != "F") || (e + 1 < n && alnum(e + 1))) continue;
+            const bool number = (k > 0 && digit(k - 1)) || (k > 1 && *at[k - 1] == " " && digit(k - 2));
+            if (!number && !(n == 2 && *at[1] == "C")) continue;
+            *at[k] = ring;
+            if (e == k + 2) gone.push_back(k + 1);
+            k = e;
+        }
+        return gone;
+    };
+    std::vector<std::string> cps;
+    for (size_t p = 0; p < oc->text.size();) {
+        size_t q = p + 1;
+        while (q < oc->text.size() && (static_cast<unsigned char>(oc->text[q]) & 0xC0) == 0x80) ++q;
+        cps.push_back(oc->text.substr(p, q - p));
+        p = q;
+    }
+    std::vector<std::string*> a, b;
+    for (std::string& c : cps) a.push_back(&c);
+    for (CtcCharSpan& c : oc->chars) b.push_back(&c.text);
+    const bool same = cps.size() == oc->chars.size() && oc->text_span.empty();
+    if (!oc->chars.empty() && !same && oc->text_span.size() != cps.size()) return;
+    const std::vector<size_t> gone_a = fix(a), gone_b = fix(b);
+    if (!oc->chars.empty() && gone_a.size() != gone_b.size()) return;
+    for (size_t k = gone_a.size(); k-- > 0;) {
+        cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(gone_a[k]));
+        if (oc->chars.empty()) continue;
+        oc->chars.erase(oc->chars.begin() + static_cast<std::ptrdiff_t>(gone_b[k]));
+        if (oc->text_span.empty()) continue;
+        oc->text_span.erase(oc->text_span.begin() + static_cast<std::ptrdiff_t>(gone_a[k]));
+        for (int& t : oc->text_span) t -= t > static_cast<int>(gone_b[k]);
+    }
+    oc->text.clear();
+    for (const std::string& c : cps) oc->text += c;
 }
 
 bool correct_words(const WordTable& table, const WordSpaceParams& p, const RecOutcome& oc,

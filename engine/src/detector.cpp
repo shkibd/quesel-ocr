@@ -1,4 +1,5 @@
 #include "detector.h"
+#include "side_text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,11 +54,12 @@ bool det_resize_shape(int h, int w, int limit_side_len, const std::string& limit
 // short-side upscale for small photos, optional larger cap for large photos,
 // and a total pixel budget.
 bool det_resize_shape_policy(int h, int w, const DetSettings& set, int* out_h, int* out_w,
-                             bool allow_min_short = true) {
+                             bool allow_min_short = true, bool page = true) {
     const int mx = std::max(h, w);
     const int mn = std::min(h, w);
     const double aspect = mn > 0 ? static_cast<double>(mx) / static_cast<double>(mn) : 1.0;
-    const bool screenshot_like = aspect >= set.max_aspect;
+    const bool screenshot_like = 
+        aspect >= (page && mx <= set.small_max_long ? std::max(set.max_aspect, set.small_max_aspect) : set.max_aspect);
     double ratio = 1.0;
     if (!screenshot_like && set.short_side > 0 && mx <= set.small_max_long &&
         mn < set.short_side) {
@@ -811,12 +813,14 @@ bool Detector::init(const std::string& dir, int threads, bool fp16, bool vulkan,
     set_.short_side = opts.det_short_side;
     set_.small_max_long = opts.det_small_max_long;
     set_.max_aspect = opts.det_max_aspect;
+    set_.small_max_aspect = opts.det_small_max_aspect;
     set_.photo_long_cap = opts.det_photo_long_cap;
     set_.pixel_budget = opts.det_pixel_budget;
     set_.screen_min_short = opts.det_screen_min_short;
     set_.screen_min_aspect = opts.det_screen_min_aspect;
     set_.screen_landscape = opts.det_screen_landscape;
     set_.curved = opts.det_curved;
+    set_.upright = opts.side_text > 0.0;
     set_.curved_ratio = opts.det_curved_ratio;
     set_.curved_rescue = opts.det_curved_rescue;
 
@@ -891,10 +895,10 @@ bool Detector::prepare(const cv::Mat& bgr, ncnn::Mat* input, int* pw, int* ph,
     return prepare_dims(bgr, rw, rh, input, pw, ph);
 }
 
-double Detector::policy_ratio(const cv::Mat& bgr, bool allow_min_short) const {
+double Detector::policy_ratio(const cv::Mat& bgr, bool allow_min_short, bool page) const {
     int rh = 0, rw = 0;
     if (set_.adaptive) {
-        det_resize_shape_policy(bgr.rows, bgr.cols, set_, &rh, &rw, allow_min_short);
+        det_resize_shape_policy(bgr.rows, bgr.cols, set_, &rh, &rw, allow_min_short, page);
     } else if (!det_resize_shape(bgr.rows, bgr.cols, set_.limit_side_len, set_.limit_type, &rh,
                                  &rw, nullptr)) {
         return 1.0;
@@ -1027,6 +1031,8 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         bool curved = false;
         std::vector<cv::Point2f> poly;
         int group = -1;
+        bool has_upright = false;
+        std::array<cv::Point2f, 4> upright{};
     };
     std::vector<Cand> cands;
     struct Part {
@@ -1070,6 +1076,13 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         cand.score = score;
         cand.curved = false;
         cand.group = part.group;
+        if (set_.upright && upright_box(part.cpts, distance, &cand.upright)) {
+            cand.has_upright = true;
+            for (cv::Point2f& p : cand.upright) {
+                p.x = p.x / static_cast<float>(pw) * static_cast<float>(orig_w);
+                p.y = p.y / static_cast<float>(ph) * static_cast<float>(orig_h);
+            }
+        }
         const std::vector<cv::Point2f>& cpts = part.cpts;
         const double max_fill = part.rescue ? 0.78 : set_.curved_ratio;
         if ((set_.curved || part.rescue) && max_fill > 0.0 && cpts.size() > 4) {
@@ -1283,10 +1296,77 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         box.score = cand.score;
         box.curved = cand.curved;
         box.group = cand.group;
+        box.has_upright = cand.has_upright;
+        box.upright = cand.upright;
         if (cand.curved) box.poly = cand.poly;
         boxes->push_back(box);
     }
     return true;
+}
+
+void join_tilted_boxes(std::vector<DetBox>* boxes, double gap) {
+    const auto len = [](cv::Point2f a) { return std::hypot(static_cast<double>(a.x), static_cast<double>(a.y)); };
+    // Extent of a box along the direction u and across it.
+    struct Span { double a0, a1, c0, c1; };
+    const auto span = [](const DetBox& b, cv::Point2d u) {
+        Span s{1e30, -1e30, 1e30, -1e30};
+        for (const cv::Point2f& p : b.pts) {
+            const double a = p.x * u.x + p.y * u.y, c = p.y * u.x - p.x * u.y;
+            s = {std::min(s.a0, a), std::max(s.a1, a), std::min(s.c0, c), std::max(s.c1, c)};
+        }
+        return s;
+    };
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t i = 0; i < boxes->size() && !again; ++i) {
+            DetBox& b = (*boxes)[i];
+            cv::Point2f e = b.pts[1] - b.pts[0], f = b.pts[3] - b.pts[0];
+            if (len(f) > len(e)) std::swap(e, f);
+            const double w = len(e), h = std::max(1.0, len(f));
+            if (w < 1.2 * h) continue;  // too short to show a direction
+            if (b.curved && w > 4.0 * h) continue;  // short boxes count as curved for their rough outline
+            const double angle = std::fabs(std::atan2(std::fabs(e.y), std::fabs(e.x))) * 180.0 / CV_PI;
+            if (angle < 15.0 || angle > 75.0) continue;
+            const cv::Point2d u(e.x / w, e.y / w);
+            const Span s = span(b, u);
+            for (size_t j = 0; j < boxes->size(); ++j) {
+                const DetBox& o = (*boxes)[j];
+                if (j == i) continue;
+                cv::Point2f oe = o.pts[1] - o.pts[0], of = o.pts[3] - o.pts[0];
+                if (len(of) > len(oe)) std::swap(oe, of);
+                const double ow = len(oe), oh = std::max(1.0, len(of));
+                if (ow > w || (o.curved && ow > 4.0 * oh)) continue;  // the longer one gives the direction
+                if (ow >= 1.8 * oh && std::fabs(oe.x * u.y - oe.y * u.x) > 0.17 * ow) continue;
+                Span t = span(o, u);
+                if (ow < 1.8 * oh) {
+                    // A short box ("°C") often lies level: its reach along the line is about its longer side.
+                    const double m = 0.5 * (t.a0 + t.a1);
+                    t.a0 = m - 0.5 * ow;
+                    t.a1 = m + 0.5 * ow;
+                }
+                if (oh < 0.7 * h || oh > 1.45 * h) continue;
+                if (std::fabs(0.5 * (t.c0 + t.c1) - 0.5 * (s.c0 + s.c1)) > 0.3 * h) continue;
+                const double g = std::max(t.a0 - s.a1, s.a0 - t.a1);
+                if (g < -0.5 * std::min(h, oh) || g > gap * h) continue;
+                const double a0 = std::min(s.a0, t.a0), a1 = std::max(s.a1, t.a1);
+                const auto at = [&](double a, double c) {
+                    return cv::Point2f(static_cast<float>(a * u.x - c * u.y), static_cast<float>(a * u.y + c * u.x));
+                };
+                const std::vector<cv::Point2f> all = {at(a0, s.c0), at(a1, s.c0), at(a1, s.c1), at(a0, s.c1)};
+                cv::Point2f q[4];
+                float side = 0.f;
+                order_min_area_box(all, q, &side);
+                std::copy(q, q + 4, b.pts.begin());
+                b.score = std::min(b.score, o.score);
+                b.poly.clear();
+                b.curved = false;
+                b.has_upright = b.has_upright && upright_box(all, 0.0, &b.upright);
+                boxes->erase(boxes->begin() + static_cast<std::ptrdiff_t>(j));
+                again = true;
+                break;
+            }
+        }
+    }
 }
 
 }  // namespace quesel_ocr

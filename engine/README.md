@@ -355,13 +355,16 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--script-check F] [--script-check-weight F] [--line-route F] [--line-route-keep F]
           [--latin-check F] [--latin-check-accent F] [--latin-check-rec DIR] [--latin-check-lines N]
           [--revive-agree 0|1] [--revive-turned F]
+          [--side-text F] [--side-rec DIR] [--side-mirror F] [--side-min-height F] [--side-lines N]
+          [--min-conf-alphabet F] [--join-tilted F]
           [--word-space-bias F] [--word-space-min F] [--word-space-margin F] [--word-space-oov F]
           [--lang-route DIR] [--lang-rec LANG=DIR ...] [--lang-min-words N] [--lang-min-share F]
           [--flat-rec SCRIPT=DIR ...] [--flat-rec-share F]
           [--min-conf F] [--min-conf-short F] [--filter-symbols 0|1]
           [--reread-min-crop N] [--reread-skip-det F] [--crop-margin F]
           [--det-policy fixed|adaptive] [--long-cap N] [--short-side N]
-          [--small-max-long N] [--max-aspect F] [--photo-long-cap N]
+          [--small-max-long N] [--max-aspect F] [--small-max-aspect F]
+          [--photo-long-cap N]
           [--det-collapse-bands N] [--det-collapse-keep N] [--det-collapse-tol N]
           [--screen-min-short N] [--screen-min-aspect F] [--screen-min-bands 0|1]
           [--screen-landscape 0|1] [--screen-blocks KPX] [--screen-block-max-ratio F]
@@ -644,6 +647,25 @@ default so the default pipeline keeps parity):
   * `--revive-turned 0.9` (best and accurate): a line found upside down. `--cascade-revive-conf` asks 0.95 of a
     line whose first reading was poor, and that of an upside-down line always is. The turned reading counts like a
     first one when it has this confidence, is at least 0.15 surer than before and has four letters or digits.
+* `--min-conf-alphabet F` (0 = off, 0.6 in the profiles): a line that a routed Latin or Cyrillic reader, or the reader for digits, gave with less
+  confidence is dropped as texture; lines of one word need 0.1 more. Lines with enough known words, lines two readers agree on, rescued lines
+  and those of Tesseract stay.
+* `--join-tilted F` (0 = off, 0.7 in the profiles): joins boxes that follow each other along a slant of 15 to 75 degrees when the gap is at most
+  F line heights and their heights are alike (slanted axis labels that the detector cuts into pieces).
+* Text seen from the side and mirror images (off by default, on in the profiles; default scheduler; `src/side_text.h`;
+  `QUESEL_OCR_DEBUG_SIDE=1` prints every view and decision; details in docs/MODEL-CHANGES.md):
+  * `--side-text F` (0 = off, 0.95 in the profiles) with `--side-rec DIR` (`v6_small_rec_side`): a Latin line below F that is
+    slanted, narrowing, squeezed or on top of its own mirror image is read again from a crop with upright sides, 1.5
+    times as wide as it is. A result from 0.6 to 0.95 is followed by one 2.2 times as wide and, for slanted lines, one
+    along the slant. With a mirror image the upper half is read too. The new reading must be clearly surer or have
+    better known words. The reader of `--latin-check` supplies the accents of capitals.
+    A line that Tesseract read in another script only gives way to a reading with known words, unless it was below `--min-conf`.
+  * `--side-mirror F` (0.5): how much the lower part of a box, or the line below, must look like the upper one turned
+    over (correlation, 0 to 1). An unsure line that is the mirror image of the line above it is dropped (0.6 for surer ones).
+  * `--side-min-height F` (24): lines lower than this many pixels are left alone.
+  * `--side-lines N` (6): at most N lines per image, the highest first.
+  A reading from 0.8 also counts when a second view gives nearly the same letters.
+  `ImageResult::side_lines` counts the lines that got a new reading, `side_mirrors` the dropped mirror images.
   * With `--script-check` on, a reading that lost more than half of the letters that another reader saw is not
     taken: a reader gives blanks, with a high confidence, for letters it cannot write ("+1 ()," for
     "UTC+1 (CET), лети").
@@ -964,6 +986,10 @@ max/min < `--max-aspect`, default 1.6), is small (long side <=
 Otherwise the long side is capped at `--long-cap` (default 960); non-screenshot
 large photos can use `--photo-long-cap` (default 0 = same as `--long-cap`).
 `--pixel-budget N` then shrinks any result above N pixels (0 = off).
+`--small-max-aspect F` (off by default; 1.8 in `best` and `accurate`): pictures with a long side
+of at most `--small-max-long` are too small for phone screenshots, so they count as photos up to
+this aspect: larger detector scale and `--det-photo`. When at least half of the lines of such a
+picture are in Myanmar script, it is read once more without this rule.
 
 Phone screenshots (all three profiles since 21 Dec). A 20:9 screenshot (1080x2400) capped at
 long side 960 is 432 px wide at the detector, too small for stylised text in a picture shown

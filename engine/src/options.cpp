@@ -182,6 +182,10 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->min_conf_short = dbl("--min-conf-short");
             } else if (a == "--min-conf-routed") {
                 opts->min_conf_routed = dbl("--min-conf-routed");
+            } else if (a == "--min-conf-alphabet") {
+                opts->min_conf_alphabet = dbl("--min-conf-alphabet");
+            } else if (a == "--join-tilted") {
+                opts->join_tilted = dbl("--join-tilted");
             } else if (a == "--filter-symbols") {
                 opts->filter_symbols = int_arg(value("--filter-symbols"), a) != 0;
             } else if (a == "--route-by-text") {
@@ -251,6 +255,8 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->det_small_max_long = int_arg(value("--small-max-long"), a);
             } else if (a == "--max-aspect") {
                 opts->det_max_aspect = dbl("--max-aspect");
+            } else if (a == "--small-max-aspect") {
+                opts->det_small_max_aspect = dbl("--small-max-aspect");
             } else if (a == "--det-collapse-bands") {
                 opts->det_collapse_bands = int_arg(value("--det-collapse-bands"), a);
                 if (opts->det_collapse_bands < 0) bad(a);
@@ -724,6 +730,16 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->latin_check_accent = dbl("--latin-check-accent");
             } else if (a == "--latin-check-lines") {
                 opts->latin_check_lines = int_arg(value("--latin-check-lines"), a);
+            } else if (a == "--side-text") {
+                opts->side_text = dbl("--side-text");
+            } else if (a == "--side-rec") {
+                opts->side_rec_dir = mpath(value("--side-rec"));
+            } else if (a == "--side-mirror") {
+                opts->side_mirror = dbl("--side-mirror");
+            } else if (a == "--side-min-height") {
+                opts->side_min_height = dbl("--side-min-height");
+            } else if (a == "--side-lines") {
+                opts->side_lines = int_arg(value("--side-lines"), a);
             } else if (a == "--line-route") {
                 opts->line_route = dbl("--line-route");
             } else if (a == "--line-route-keep") {

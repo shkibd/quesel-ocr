@@ -46,6 +46,13 @@
       "source": "PaddleOCR PP-OCRv6 small recogniser (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
       "changes": "ncnn graph only: fast GELU; weights unchanged (MODEL-CHANGES section 1)"
     },
+    "v6_small_rec_side": {
+      "required": false,
+      "purpose": "reader for Latin text seen from the side, thick letters and mirror images",
+      "licence": "Apache-2.0",
+      "source": "quesel-ocr, fine-tuned from PaddleOCR PP-OCRv6_small_rec (Apache-2.0) on rendered 3D lettering (Google Fonts families, SIL OFL 1.1 and Apache-2.0; Poly Haven surroundings, CC0 1.0, https://polyhaven.com), HPLT 2.0 words (CC0 1.0, https://hplt-project.org), Tatoeba sentences (CC BY 2.0 FR, https://tatoeba.org) and Open Images photos (CC BY 2.0)",
+      "changes": "new weights (30 % fine-tune, 70 % original), same architecture and dictionary; fast GELU in the graph (MODEL-CHANGES, \"Reader for text seen from the side\")"
+    },
     "v6_small_det_fg": {
       "required": false,
       "purpose": "larger detector for photos and for pictures inside screenshots (best, accurate)",

@@ -43,6 +43,9 @@ struct WordSpaceParams {
     double fix_margin = 2.4;
 };
 
+// The ring of a degree sign read as a small o: "10 oC" and a lone "oC" become "10 °C" and "°C".
+void degree_signs(RecOutcome* oc);
+
 // Corrects the text of a CTC reader with a word table.  Known words are never changed.  An
 // unknown run of letters is split where the reader dropped a space ("MONDAYWHOBUYS"), or
 // replaced by a known word that the reader itself gave nearly the same probability

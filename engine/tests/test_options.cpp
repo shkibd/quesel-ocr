@@ -85,6 +85,19 @@ void test_parse_options() {
     CHECK(tess.height == 48);
     CHECK(unknown.empty());
 
+    // --small-max-aspect: only pictures up to --small-max-long, never below --max-aspect.
+    {
+        quesel_ocr::Options sw;
+        quesel_ocr::TessOptions swt;
+        std::vector<std::string> swu;
+        CHECK(sw.screenshot_aspect(1000, 600) == 1.6);
+        CHECK(quesel_ocr::parse_options({"--small-max-aspect", "1.8"}, &sw, &swt, &swu).empty());
+        CHECK(sw.screenshot_aspect(1000, 600) == 1.8);
+        CHECK(sw.screenshot_aspect(600, 1100) == 1.8);
+        CHECK(sw.screenshot_aspect(1101, 650) == 1.6);
+        CHECK(quesel_ocr::parse_options({"--small-max-aspect", "1.2"}, &sw, &swt, &swu).empty());
+        CHECK(sw.screenshot_aspect(1000, 600) == 1.6);
+    }
     // --rec-omp-blocktime is an exact flag, not a --rec-<script> reader dir.
     {
         quesel_ocr::Options rb;

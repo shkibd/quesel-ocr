@@ -23,6 +23,7 @@ An app that links the engine must carry these libraries' notices.
 | textline_ori_x025 | Apache-2.0 | PaddleOCR PP-LCNet_x0_25_textline_ori | converted to ncnn; weights unchanged |
 | tess/* (8 scripts), tess_int/khmer, tess_vie, tess_devanagari | Apache-2.0 | Tesseract tessdata_fast, https://github.com/tesseract-ocr/tessdata_fast | unchanged |
 | tess_int/* (8 other scripts) | Apache-2.0 | Tesseract tessdata_best, https://github.com/tesseract-ocr/tessdata_best | weights converted to integers |
+| v6_small_rec_side | Apache-2.0 | fine-tuned from PaddleOCR PP-OCRv6 small recogniser | new weights, see below |
 | cyrd_rec | Apache-2.0 | fine-tuned from PaddleOCR `cyrillic_PP-OCRv5_mobile_rec` | new weights, see below |
 | latd_rec | Apache-2.0 | fine-tuned from PaddleOCR `latin_PP-OCRv5_mobile_rec` | new weights, see below |
 | arx113_rec | Apache-2.0 | fine-tuned from the PaddleOCR PP-OCRv5 mobile Arabic recogniser | new weights, see below |
@@ -34,14 +35,16 @@ An app that links the engine must carry these libraries' notices.
 Data used to train or build the new models (not redistributed):
 
 - Tatoeba sentences, CC BY 2.0 FR, https://tatoeba.org (script classifiers' synthetic text,
-  page-language word table).
+  page-language word table, ordinary lines for v6_small_rec_side).
 - Wikipedia (Sorani Kurdish, Arabic, Persian, Urdu, Pashto, Sindhi, Uyghur and others), CC BY-SA 4.0,
   Wikimedia Foundation and Wikipedia contributors, https://wikipedia.org (synthetic text of the Kurdish
   reader and of arx113_rec; word counts of the page-language table).
 - HPLT 2.0 cleaned data, CC0 1.0, https://hplt-project.org (word tables; words of the synthetic text for cyrd_rec,
-  latd_rec and the script classifiers).
+  latd_rec, v6_small_rec_side and the script classifiers).
 - Photos from Open Images, CC BY 2.0, their authors on Flickr, https://storage.googleapis.com/openimages/web/index.html
-  (backgrounds of synthetic text for cyrd_rec, latd_rec and the script classifiers).
+  (backgrounds of synthetic text for cyrd_rec, latd_rec, v6_small_rec_side and the script classifiers; lines of
+  photos for v6_small_rec_side).
+- Surroundings and surfaces from Poly Haven, CC0 1.0, https://polyhaven.com (rendered 3D lettering for v6_small_rec_side).
 - Fonts: Noto and other Google Fonts families, SIL Open Font License 1.1 or Apache-2.0 (rendering only).
 
 Licence texts: `LICENSES/Apache-2.0.txt`, `LICENSES/CC0-1.0.txt`.

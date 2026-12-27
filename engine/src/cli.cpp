@@ -86,6 +86,8 @@ void usage(FILE* f) {
         "                 [--latin-check F] [--latin-check-accent F] [--latin-check-rec DIR]\n"
         "                 [--latin-check-lines N] [--revive-agree 0|1]\n"
         "                 [--revive-turned F]\n"
+        "                 [--side-text F] [--side-rec DIR] [--side-mirror F] [--side-min-height F] [--side-lines N]\n"
+        "                 [--min-conf-alphabet F] [--join-tilted F]\n"
         "                 [--det-backend ncnn|mnn] [--det-mnn FILE]\n"
         "                 [--mnn-forward cpu|opencl|vulkan] [--mnn-precision low|normal|high]\n"
         "                 [--mnn-cache FILE] [--mnn-tune none|fast|normal|wide] [--mnn-buckets 0|1]\n"
@@ -372,6 +374,7 @@ int main(int argc, char** argv) {
     size_t written = 0;
     for (size_t n = 0; n < files.size(); ++n) {
         const std::string& path = files[n];
+        if (std::getenv("QUESEL_OCR_DEBUG_SIDE")) std::fprintf(stderr, "picture %s\n", path.c_str());
         const auto td0 = quesel_ocr::Clock::now();
         cv::Mat img = cv::imread(path, cv::IMREAD_COLOR);
         const auto td1 = quesel_ocr::Clock::now();

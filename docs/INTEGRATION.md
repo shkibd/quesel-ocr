@@ -1,7 +1,9 @@
 # Integrating quesel-ocr into an Android app
 
-State: 23 Dec 2026 (models release 2026.12.23). Drops keep the same API and profile files and only change models, flags and
-engine internals. New on 23 December (`docs/MODEL-CHANGES.md`, sections 17-20): text in display fonts is read, not dropped
+State: 27 Dec 2026 (models release 2026.12.27). Drops keep the same API and profile files and only change models, flags and
+engine internals. New since 23 December (end of `docs/MODEL-CHANGES.md`): Latin text seen from the side, thick letters and
+words standing on their own mirror image are read again by a reader of their own (`v6_small_rec_side`); `best` and `accurate` read
+small wide pictures as photos; texture gives fewer invented words; labels at a slant stay in one piece. New on 23 December (`docs/MODEL-CHANGES.md`, sections 17-20): text in display fonts is read, not dropped
 ("ŁÓDŹ" in Impact), with two new script classifiers, a second Latin reader and a new Cyrillic reader; curved lines get a box;
 pages in Kurdish, Khmer, Lao and other scripts go to the right reader more often; characters of four bytes (emoji) come out as
 valid UTF-8. New on 22 December (`docs/MODEL-CHANGES.md`, "Full re-check"): a **crash fix that every
@@ -138,30 +140,30 @@ run as before. Run the probe with the hint on (the default): on the Tensor G4 it
 default layout, which is faster than pinning once the hint is on. CLI: `--perf-hint 0|1|2`,
 `--perf-hint-target-ms MS`, `--perf-hint-tick-ms MS`.
 
-Accuracy (word F1 per image, measured on the host, release 2026.12.23; set names are the maintainers'
+Accuracy (word F1 per image, measured on the host, release 2026.12.27; set names are the maintainers'
 evaluation sets, not published; phone results are within about 0.005):
 
 | set | fast | best | accurate |
 |---|---:|---:|---:|
-| screenshots (realdev, 240) | 0.7319 | 0.7347 | 0.7350 |
-| app screens (rico, 134) | 0.8665 | 0.8666 | 0.8659 |
-| hard memes (meme_hard, 240, synthetic) | 0.9176 | 0.9314 | 0.9335 |
-| Chinese web pages (web_51nb, 62) | 0.6804 | 0.7104 | 0.7385 |
-| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8808 | 0.8814 | 0.8819 |
-| web pages, 28 languages (web_lang2, 56) | 0.8284 | 0.8289 | 0.8316 |
-| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7423 | 0.7419 | 0.7425 |
-| held-out screens (bench300) | 0.7366 | 0.7373 | 0.7387 |
-| held-out multi-script (cts200) | 0.9183 | 0.9136 | 0.9117 |
-| Latin street photos (scene_latin, 40) | 0.7237 | 0.7654 | 0.7687 |
-| Arabic scene photos | 0.6832 | 0.7005 | 0.6974 |
-| Japanese scene photos | 0.4911 | 0.5267 | 0.5323 |
-| Kurdish scene photos (scene_kurdish) | 0.4122 | 0.4720 | 0.4701 |
-| memes on phone screens (meme_scr, 120) | 0.9255 | 0.9428 | 0.9458 |
-| reshared posts, half size (190) | 0.5669 | 0.5922 | 0.5958 |
-| documents, forms, receipts (40) | 0.8202 | 0.8569 | 0.8607 |
-| English handwriting (40) | 0.6616 | 0.7316 | 0.7342 |
+| screenshots (realdev, 240) | 0.7333 | 0.7345 | 0.7345 |
+| app screens (rico, 134) | 0.8696 | 0.8662 | 0.8648 |
+| hard memes (meme_hard, 240, synthetic) | 0.9183 | 0.9318 | 0.9339 |
+| Chinese web pages (web_51nb, 62) | 0.6801 | 0.7102 | 0.7383 |
+| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8839 | 0.8842 | 0.8844 |
+| web pages, 28 languages (web_lang2, 56) | 0.8294 | 0.8294 | 0.8322 |
+| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7433 | 0.7425 | 0.7430 |
+| held-out screens (bench300) | 0.7380 | 0.7382 | 0.7395 |
+| held-out multi-script (cts200) | 0.9203 | 0.9144 | 0.9124 |
+| Latin street photos (scene_latin, 40) | 0.7281 | 0.7670 | 0.7693 |
+| Arabic scene photos | 0.6950 | 0.7069 | 0.6998 |
+| Japanese scene photos | 0.4937 | 0.5289 | 0.5332 |
+| Kurdish scene photos (scene_kurdish) | 0.4232 | 0.4828 | 0.4778 |
+| memes on phone screens (meme_scr, 120) | 0.9264 | 0.9430 | 0.9460 |
+| reshared posts, half size (190) | 0.5711 | 0.5954 | 0.5986 |
+| documents, forms, receipts (40) | 0.8201 | 0.8572 | 0.8610 |
+| English handwriting (40) | 0.6681 | 0.7335 | 0.7361 |
 
-Every set, old against new: `docs/MODEL-CHANGES.md`, section 20.
+Changes since the last release, set by set: `docs/MODEL-CHANGES.md` (end of the file; for the 23 December release section 20).
 
 Speed and memory per phone: section 6.
 
@@ -177,6 +179,7 @@ first time a page needs them, so the app can ship a core set and download the re
 | script_cls_v5, script_cls_v6 | 0.7 | always (script of each line; replace script_cls_v2 and v4) | ours, trained on Tatoeba text (CC BY 2.0 FR) and HPLT words (CC0) rendered with OFL and Apache-2.0 fonts over Open Images photos (CC BY 2.0) |
 | textline_ori_x025 | 0.9 | best, accurate | Apache-2.0 (PaddleOCR) |
 | v6_small_rec_fg | 20.2 | Japanese kana pages; re-reads in best/accurate | Apache-2.0, graph changed |
+| v6_small_rec_side | 20.2 | text seen from the side (all profiles; loaded when a picture has such a line) | ours, 30 % blend of a fine-tune of PaddleOCR `PP-OCRv6_small_rec` (Apache-2.0) with the original, on rendered 3D lettering, Tatoeba text (CC BY 2.0 FR), OFL and Apache-2.0 fonts, Poly Haven surroundings (CC0), Open Images photos (CC BY 2.0) |
 | v5_packs_ip/ocr-latin | 7.6 | accented Latin languages | Apache-2.0, graph changed |
 | v5_packs_ip/ocr-{arabic,devanagari,greek,thai} | 7.4-7.6 each | that script | Apache-2.0, graph changed |
 | cyrd_rec | 7.7 | Cyrillic (all languages; replaces cyrillic_all_rec) | ours, fine-tuned from PaddleOCR `cyrillic_PP-OCRv5_mobile_rec` (Apache-2.0) on HPLT words (CC0), OFL and Apache-2.0 fonts, Open Images photos (CC BY 2.0) |
@@ -213,6 +216,27 @@ about 6 MB) before the first read, start the engine, and fetch the rest in the b
 when `ImageResult::missing_models` names a directory, then call `init()` again.
 
 ## 6. Speed and memory per phone
+
+**Release 2026.12.27 against 2026.12.23**: four changes, each measured on its own. Tensor G4 and Exynos phones have not been measured with this version.
+
+**Small wide pictures (27 Dec, `best` and `accurate`):** pictures of at most 1100 px with an aspect of 1.6 to 1.8 are read as photos. They take about twice as long
+(Snapdragon 845: 290 -> 517 ms on photos); phone screenshots and larger pictures are unchanged. Details: end of `docs/MODEL-CHANGES.md`.
+
+**Reader for side text (`v6_small_rec_side`) against `v6_small_rec_fg` in its place:** no difference in speed on Snapdragon 662, 845 and 865 and Dimensity 6100+; `best` needs up to
+about 12 MB more memory when a picture has text seen from the side. Details: end of `docs/MODEL-CHANGES.md`.
+
+**Confidence floor, slanted labels and look-alikes (24 Dec):** within 2 % on Snapdragon 845 and 865 and
+Dimensity 6100+, and on memes on the Snapdragon 662. Screenshots there took about 5 % longer (1724 -> 1809 ms). Table: end of `docs/MODEL-CHANGES.md`.
+
+**Second look at side text (`--side-text`, 24 Dec) against release 2026.12.23.** Mean ms per image, 12 memes and 10 screenshots, two runs each. The cost falls on
+images with a line that is read again:
+
+| chip | memes, `fast` | memes, `best` | screenshots, `fast` | screenshots, `best` |
+|---|---:|---:|---:|---:|
+| Snapdragon 845 | 496 -> 557 | 1014 -> 1077 | 204 -> 214 | 378 -> 392 |
+| Snapdragon 865 | 356 -> 386 | 676 -> 710 | 157 -> 165 | 248 -> 266 |
+| Dimensity 6100+ | 645 -> 681 | 1217 -> 1247 | 263 -> 272 | 422 -> 429 |
+| Snapdragon 662 | 4746 -> 5194 | - | 1741 -> 1723 | - |
 
 **Release 2026.12.23 (lines without the right reader, display fonts, curved text) against 2026.12.22.2.** Tensor G4, p50 / mean ms
 per image, same phone, order ABBA, average of the two runs (`accurate`: one run each):
@@ -337,3 +361,8 @@ and CJK stays near the screenshot numbers.
 - Languages in Arabic script on real web pages (word F1): Urdu 0.72-0.89, Persian 0.74-0.82, Pashto 0.80-0.89, Uyghur 0.67; still weak are
   Sindhi (0.41-0.43), South Azerbaijani (0.44-0.67) and Western Punjabi. Photos of Nastaliq signs are not measured.
 - Japanese text in vertical columns and single large characters are often missed.
+- Letters seen from the side (`--side-text`) are read again only in Latin script. The numbers come from rendered images: about three of
+  four words at 72 degrees; no real photos were measured. The numbers are from before `v6_small_rec_side` (26 Dec), which reads such text better.
+- Chrome letters at steep angles are not found at all: the detector gives no box at any scale. A fine-tuned detector
+  found more of them but lost on curved text (27 Dec, not shipped).
+- `best` and `accurate` miss some low-contrast raised letters (tyres) that `fast` reads.

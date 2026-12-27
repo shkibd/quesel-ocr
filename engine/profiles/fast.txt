@@ -119,6 +119,20 @@
 # an unsure line stays when two readers gave the same letters
 --revive-agree 1
 
+# lines in Latin or Cyrillic letters read by a script's own reader need this confidence (one word: 0.1 more)
+--min-conf-alphabet 0.6
+# short boxes in a row at a slant are one line ("15" and "°C" under a chart)
+--join-tilted 0.7
+
+# upright columns with an unsure reading: read again as a level line
+--tall-restack 1
+--rescue-min-conf 0.9
+
+# text seen from the side, thick letters, words on their own mirror image
+# (docs/MODEL-CHANGES.md, "Text seen from the side and mirror images")
+--side-text 0.95
+--side-rec v6_small_rec_side
+
 # curved lines: scored inside their outline, read along a smooth centreline
 --det-curved 1
 --det-curved-ratio 0.78

@@ -20,7 +20,13 @@ struct DetBox {
     bool curved = false;                 // polygon unwarp candidate (--det-curved 1)
     std::vector<cv::Point2f> poly;       // unclipped polygon in image coordinates (when curved)
     int group = -1;                      // contour id (shared by valley-cut parts)
+    bool has_upright = false;
+    std::array<cv::Point2f, 4> upright{};  // the box with upright sides (side_text.h)
 };
+
+// Joins neighbouring boxes on one line that runs at a slant when the gap between them is under
+// `gap` times their height (--join-tilted). Level and upright lines are left alone.
+void join_tilted_boxes(std::vector<DetBox>* boxes, double gap);
 
 struct DetSettings {
     float thresh = 0.3f;        // DBPostProcess thresh
@@ -38,6 +44,7 @@ struct DetSettings {
     bool curved = false;        // keep polygon / mark curved lines (--det-curved)
     double curved_ratio = 0.78; // polygon area / minAreaRect area gate
     double curved_rescue = 0.0; // min mean probability of the outline (--det-curved-rescue)
+    bool upright = false;       // fill DetBox::upright (--side-text)
     int max_candidates = 1000;
     int min_size = 3;
     int limit_side_len = 736;   // DetResizeForTest defaults (yml has null)
@@ -50,6 +57,7 @@ struct DetSettings {
     int short_side = 0;
     int small_max_long = 1100;
     double max_aspect = 1.6;
+    double small_max_aspect = 0.0;  // limit for pictures up to small_max_long (0 = max_aspect)
     int photo_long_cap = 0;
     long long pixel_budget = 0;
     int screen_min_short = 0;  // screenshot-like: short side at least this (0 = off)
@@ -73,7 +81,8 @@ public:
     bool prepare_scaled(const cv::Mat& bgr, double ratio, ncnn::Mat* input, int* pw, int* ph,
                         std::string* err) const;
     // The scale the resize policy would give bgr (output width / input width).
-    double policy_ratio(const cv::Mat& bgr, bool allow_min_short = true) const;
+    // page = false: a block of a screenshot, for which small_max_aspect does not count
+    double policy_ratio(const cv::Mat& bgr, bool allow_min_short = true, bool page = true) const;
 
     // Runs the detector net; *pred holds the probability map.
     bool infer(const ncnn::Mat& input, ncnn::Mat* pred, std::string* err);
@@ -85,6 +94,7 @@ public:
                      std::vector<DetBox>* boxes, std::string* err) const;
 
     const DetSettings& settings() const { return set_; }
+    void set_small_max_aspect(double v) { set_.small_max_aspect = v; }
 
     // Frees the buffers kept between runs.
     void trim() { pool_.shrink(0); }

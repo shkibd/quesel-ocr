@@ -18,6 +18,9 @@
 --det-policy adaptive
 --long-cap 960
 --short-side 960
+# pictures up to 1100 px long are too small for phone screenshots: up to an aspect of 1.8 they
+# count as photos (docs/MODEL-CHANGES.md, "Small wide pictures")
+--small-max-aspect 1.8
 # phone screenshots (scr21): portrait pages with an aspect of at least 1.9 that
 # have a uniform band of 32+ rows are detected at least 600 px wide, with the
 # uniform bands cut out first (docs/MODEL-CHANGES.md, "Phone screenshots")
@@ -137,6 +140,16 @@
 --revive-agree 1
 # an upside-down line counts like any other once it is read the right way up
 --revive-turned 0.9
+
+# lines in Latin or Cyrillic letters read by a script's own reader need this confidence (one word: 0.1 more)
+--min-conf-alphabet 0.6
+# short boxes in a row at a slant are one line ("15" and "°C" under a chart)
+--join-tilted 0.7
+
+# text seen from the side, thick letters, words on their own mirror image
+# (docs/MODEL-CHANGES.md, "Text seen from the side and mirror images")
+--side-text 0.95
+--side-rec v6_small_rec_side
 
 # curved lines: scored inside their outline, read along a smooth centreline
 --det-curved 1

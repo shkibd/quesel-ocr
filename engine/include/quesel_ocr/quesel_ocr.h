@@ -7,6 +7,7 @@
 #ifndef QUESEL_OCR_QUESEL_OCR_H
 #define QUESEL_OCR_QUESEL_OCR_H
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -96,6 +97,8 @@ struct ImageResult {
     int ar_spaces_deleted = 0;
     int word_spaces_inserted = 0;  // --word-table
     int words_fixed = 0;
+    int side_lines = 0;    // lines read again from a straightened view (--side-text)
+    int side_mirrors = 0;  // mirror images of a line dropped
     // Optional model directories this image wanted but could not use (missing
     // directory/files, load or Tesseract init failure).  The engine ran as if
     // the corresponding option were not set; an app can download these and
@@ -338,6 +341,15 @@ struct Options {
     // Pages with more boxes than this check only lines of 4 letters or more with unknown words and a
     // confidence of 0.5 to latin_check (0 = every page alike). Saves time on screens.
     int latin_check_lines = 0;
+    // Text seen from the side, thick letters, and words that stand on their own mirror image: a line with
+    // a confidence under side_text is read again by side_rec_dir from a crop with upright sides that is 1.5 and
+    // 2.2 times as wide as the text looks, and without the mirror image when the box holds one. An unsure line
+    // that is the mirror image of the line above it is dropped. 0 = off.
+    double side_text = 0.0;
+    std::string side_rec_dir;
+    double side_mirror = 0.5;       // correlation from which two halves are a word and its mirror image
+    double side_min_height = 24.0;  // only boxes this high (image pixels)
+    int side_lines = 6;             // at most so many lines of a page, the highest first
     // On a page that the base reader reads well, a line with a script it cannot read (probability
     // at least line_route) and a base confidence under line_route_keep goes to the reader of that
     // script; the reading with the higher confidence stays.  0 = off.
@@ -394,6 +406,12 @@ struct Options {
     double min_conf = 0.0;               // drop lines with confidence < min_conf (0 = off)
     double min_conf_short = 0.0;         // stricter threshold for <=2-character lines (0 = same)
     double min_conf_routed = 0.0;        // threshold for lines read by a routed per-script reader (0 = off)
+    // The same for lines in Latin or Cyrillic letters or digits only, whose readers share the scale of the
+    // base reader; 0.1 more for lines of one word. Known words keep a line. 0 = off.
+    double min_conf_alphabet = 0.0;
+    // Neighbouring boxes on one line that runs at a slant are joined when the gap is under this share of
+    // their height ("15" and "°C" under a chart). 0 = off.
+    double join_tilted = 0.0;
     bool filter_symbols = false;         // drop lines made only of symbols/pictographs
     // Before cascade/TTA re-reads, skip low-confidence lines that cannot survive the
     // filters: empty readings, crops with a side shorter than reread_min_crop pixels
@@ -516,6 +534,13 @@ struct Options {
     int det_short_side = 0;              // upscale small photos so short side reaches this (0=off)
     int det_small_max_long = 1100;       // only upscale when original long side <= this
     double det_max_aspect = 1.6;         // aspect >= this counts as screenshot-like
+    // Pictures with a long side of at most det_small_max_long are too small to be phone
+    // screenshots: their limit is this aspect instead (0 = det_max_aspect for all).
+    double det_small_max_aspect = 0.0;
+    double screenshot_aspect(int w, int h) const {
+        return std::max(w, h) <= det_small_max_long ? std::max(det_max_aspect, det_small_max_aspect)
+                                                    : det_max_aspect;
+    }
     // Photos (aspect below det_max_aspect): first detection pass at this share of
     // the policy scale (0 = one pass at full scale).  The full-scale pass follows
     // only when the first one finds small text: at least a quarter of its boxes

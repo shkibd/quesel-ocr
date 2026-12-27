@@ -59,6 +59,7 @@ set(QUESEL_OCR_SOURCES
     src/ar_lexicon.cpp
     src/lang_route.cpp
     src/missed_text.cpp
+    src/side_text.cpp
     src/word_space.cpp
     src/number_merge.cpp
     src/ar_crop.cpp
@@ -166,6 +167,10 @@ if(NOT QUESEL_OCR_ANDROID)
     target_link_libraries(test_missed_text PRIVATE quesel_ocr)
     target_include_directories(test_missed_text PRIVATE src)
     add_test(NAME missed_text COMMAND test_missed_text)
+    add_executable(test_side_text tests/test_side_text.cpp)
+    target_link_libraries(test_side_text PRIVATE quesel_ocr)
+    target_include_directories(test_side_text PRIVATE src)
+    add_test(NAME side_text COMMAND test_side_text)
     add_executable(test_number_merge tests/test_number_merge.cpp)
     target_link_libraries(test_number_merge PRIVATE quesel_ocr)
     target_include_directories(test_number_merge PRIVATE src)

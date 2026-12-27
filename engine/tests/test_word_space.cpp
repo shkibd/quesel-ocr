@@ -165,6 +165,23 @@ int main() {
     // Characters of four bytes come out as they went in.
     CHECK(without_accents(t, "a\U0001F60B") == "a\U0001F60B");
     CHECK(one_script_words(t, "\u0421\u043E\u0440\u0443right \U0001F60B\U00020BB7", false) == "Copyright \U0001F60B\U00020BB7");
+    // Degree signs read as a small o.
+    const auto degrees = [](RecOutcome r) {
+        degree_signs(&r);
+        std::string t;
+        for (const auto& c : r.chars) t += c.text;
+        return r.text == t ? t : "chars " + t + " text " + r.text;
+    };
+    CHECK(degrees(line("-10 oC")) == "-10 \u00B0C");
+    CHECK(degrees(line("72oF, sunny")) == "72\u00B0F, sunny");
+    CHECK(degrees(line("oC")) == "\u00B0C");
+    CHECK(degrees(line("15ooC")) == "15\u00B0C");
+    RecOutcome twice = line("15xy");
+    twice.text = "15\u00B0\u2103";
+    twice.chars[2].text = "\u00B0";
+    twice.chars[3].text = "\u2103";
+    CHECK(degrees(twice) == "15\u2103");
+    CHECK(degrees(line("oF")) == "oF" && degrees(line("No C")) == "No C" && degrees(line("10 oCean")) == "10 oCean");
     std::filesystem::remove_all(dir);
     if (!fails) std::printf("word space ok\n");
     return fails ? 1 : 0;
