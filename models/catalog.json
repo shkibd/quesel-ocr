@@ -1,5 +1,5 @@
 {
-  "comment": "Hand-written metadata for every model directory the profiles use. scripts/package_models.py adds sizes, hashes and the profiles that use each directory, and writes models/manifest.json. Details of every change: docs/MODEL-CHANGES.md.",
+  "comment": "Hand-written metadata for every model directory the profiles use. scripts/package_models.py adds sizes, hashes and the profiles that use each directory, and writes models/manifest.json. All ncnn networks: weights stored as 16-bit numbers, except 3x3 convolutions with stride 1 (MODEL-CHANGES, 'Networks at half size'). Details of every change: docs/MODEL-CHANGES.md.",
   "licences": {
     "Apache-2.0": "LICENSES/Apache-2.0.txt"
   },
@@ -46,12 +46,12 @@
       "source": "PaddleOCR PP-OCRv6 small recogniser (PaddlePaddle, Apache-2.0), converted to ncnn with pnnx",
       "changes": "ncnn graph only: fast GELU; weights unchanged (MODEL-CHANGES section 1)"
     },
-    "v6_small_rec_side": {
+    "v6_small_rec_side_v3": {
       "required": false,
       "purpose": "reader for Latin text seen from the side, thick letters and mirror images",
       "licence": "Apache-2.0",
       "source": "quesel-ocr, fine-tuned from PaddleOCR PP-OCRv6_small_rec (Apache-2.0) on rendered 3D lettering (Google Fonts families, SIL OFL 1.1 and Apache-2.0; Poly Haven surroundings, CC0 1.0, https://polyhaven.com), HPLT 2.0 words (CC0 1.0, https://hplt-project.org), Tatoeba sentences (CC BY 2.0 FR, https://tatoeba.org) and Open Images photos (CC BY 2.0)",
-      "changes": "new weights (30 % fine-tune, 70 % original), same architecture and dictionary; fast GELU in the graph (MODEL-CHANGES, \"Reader for text seen from the side\")"
+      "changes": "new weights (50 % fine-tune, 50 % original); output layer reduced to Latin letters, digits and signs plus eight rows that stand in for the removed letters; fast GELU in the graph (MODEL-CHANGES, 'Side-text reader with rows for the removed letters')"
     },
     "v6_small_det_fg": {
       "required": false,
@@ -102,21 +102,21 @@
       "source": "tessdata_fast {lang}.traineddata (Tesseract OCR project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_fast)",
       "changes": "unchanged; tess.txt names the language"
     },
-    "cyrd_rec": {
+    "cyrd_rec_v2": {
       "required": false,
       "purpose": "reader for Cyrillic lines, all languages, display fonts too",
       "licence": "Apache-2.0",
       "source": "quesel-ocr, fine-tuned from PaddleOCR cyrillic_PP-OCRv5_mobile_rec (Apache-2.0) on synthetic lines: HPLT 2.0 words (CC0 1.0, https://hplt-project.org) rendered with Noto and Google Fonts families (SIL OFL 1.1, Apache-2.0), partly over Open Images photos (CC BY 2.0)",
       "changes": "new weights (fine-tune, average of two stages), same architecture and dictionary; replaces cyrillic_all_rec (MODEL-CHANGES section 18)"
     },
-    "latd_rec": {
+    "latd_rec_v3": {
       "required": false,
       "purpose": "second reader for unsure Latin lines: accented capitals and display fonts",
       "licence": "Apache-2.0",
       "source": "quesel-ocr, fine-tuned from PaddleOCR latin_PP-OCRv5_mobile_rec (Apache-2.0) on synthetic lines: HPLT 2.0 words (CC0 1.0, https://hplt-project.org) rendered with Noto and Google Fonts families (SIL OFL 1.1, Apache-2.0), partly over Open Images photos (CC BY 2.0)",
-      "changes": "new weights (fine-tune), same architecture and dictionary (MODEL-CHANGES section 18)"
+      "changes": "new weights (equal average of a fine-tune and the original), same architecture and dictionary (MODEL-CHANGES section 18 and 'Changes of 29 and 30 December')"
     },
-    "arx113_rec": {
+    "arx113_rec_v2": {
       "required": false,
       "purpose": "reader for Persian, Urdu (Nastaliq too), Punjabi, Pashto, Sindhi and Uyghur pages",
       "licence": "Apache-2.0",

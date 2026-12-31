@@ -1,25 +1,25 @@
 {
  "format": 1,
- "version": "2026.12.27",
- "release_tag": "models-2026.12.27",
- "engine_commit": "e5cfa28f6e9ffe8656fad950d157d84a54112ff9",
+ "version": "2026.12.31",
+ "release_tag": "models-2026.12.31",
+ "engine_commit": "c1cfef21d420373c3f3f61822a21707963a7fd49",
  "url_template": "https://github.com/{owner}/{repo}/releases/download/{release_tag}/{archive}",
  "default_profile": "best",
  "profiles_archive": {
   "archive": "profiles.zip",
-  "archive_size": 7990,
-  "archive_sha256": "cb2416fadf85b403851ecd85da9cd8b16cc542069b5209f346908a484e7f737e"
+  "archive_size": 8727,
+  "archive_sha256": "e94bd35ddca15d25c7605c79fb95d7749b99d37e615c5f8a838b7e2cd71b4a85"
  },
  "profiles": {
   "fast": {
    "file": "engine/profiles/fast.txt",
-   "sha256": "3b03ee6668b3322a08f74b02cb018f63ced640b5fa663707bcf1f89028e84dc4",
+   "sha256": "54efdf01a6cb20e72a254103d1282009f8210dbc1a822a144793d707af994b27",
    "models": [
-    "arx113_rec",
+    "arx113_rec_v2",
     "ckb28_rec",
-    "cyrd_rec",
+    "cyrd_rec_v2",
     "lang_route_v3",
-    "latd_rec",
+    "latd_rec_v3",
     "lex_ar_v1",
     "lex_ckb_v1",
     "script_cls_v5",
@@ -50,22 +50,22 @@
     "v5_packs_ip/ocr-latin",
     "v5_packs_ip/ocr-thai",
     "v6_small_rec_fg",
-    "v6_small_rec_side",
+    "v6_small_rec_side_v3",
     "v6_tiny_det_fg",
     "v6_tiny_rec_fg",
     "word_table_v1"
    ],
-   "download_size": 183620696
+   "download_size": 121204149
   },
   "best": {
    "file": "engine/profiles/best.txt",
-   "sha256": "78924ab1711f9f924a52e8b25be343ff919830709ed7107a8ea543c0e6123e6e",
+   "sha256": "ebdb66947f5d2dbf77e93ee2c42a75c3ea9b6758511d98286cbf876ac45abccd",
    "models": [
-    "arx113_rec",
+    "arx113_rec_v2",
     "ckb28_rec",
-    "cyrd_rec",
+    "cyrd_rec_v2",
     "lang_route_v3",
-    "latd_rec",
+    "latd_rec_v3",
     "lex_ar_v1",
     "lex_ckb_v1",
     "script_cls_v5",
@@ -98,22 +98,22 @@
     "v5_packs_ip/ocr-thai",
     "v6_small_det_fg",
     "v6_small_rec_fg",
-    "v6_small_rec_side",
+    "v6_small_rec_side_v3",
     "v6_tiny_det_fg",
     "v6_tiny_rec_fg",
     "word_table_v1"
    ],
-   "download_size": 192091309
+   "download_size": 125303457
   },
   "accurate": {
    "file": "engine/profiles/accurate.txt",
-   "sha256": "2cac103b442b9bc9f21617851e5de7274e6d0f8700fd387bb414066e466841aa",
+   "sha256": "7f51c0e0ddf8b2738dfa68e34d17cf798bec781887882ba0a818ea4e408f27a5",
    "models": [
-    "arx113_rec",
+    "arx113_rec_v2",
     "ckb28_rec",
-    "cyrd_rec",
+    "cyrd_rec_v2",
     "lang_route_v3",
-    "latd_rec",
+    "latd_rec_v3",
     "lex_ar_v1",
     "lex_ckb_v1",
     "script_cls_v5",
@@ -146,21 +146,21 @@
     "v5_packs_ip/ocr-thai",
     "v6_small_det_fg",
     "v6_small_rec_fg",
-    "v6_small_rec_side",
+    "v6_small_rec_side_v3",
     "v6_tiny_det_fg",
     "v6_tiny_rec_fg",
     "word_table_v1"
    ],
-   "download_size": 192091309
+   "download_size": 125303457
   }
  },
  "models": [
   {
-   "name": "arx113_rec",
-   "archive": "arx113_rec.zip",
-   "archive_size": 7292523,
-   "archive_sha256": "10b47847c9b5d7ab8a372ae9282a2352a04303a1531a054940e140fb29988312",
-   "unpacked_size": 7927340,
+   "name": "arx113_rec_v2",
+   "archive": "arx113_rec_v2.zip",
+   "archive_size": 3652569,
+   "archive_sha256": "6a49591c07cb9deebf0bca6f551b42f18539635ce7ff1362a76cffec867f3a76",
+   "unpacked_size": 3995292,
    "required": false,
    "profiles": [
     "fast",
@@ -183,13 +183,13 @@
     },
     {
      "path": "rec.bin",
-     "size": 7906404,
-     "sha256": "25db2188ec0c1ba0ade673e98d076a1270c3bac29df1171a0234b57b07c149d1"
+     "size": 3974364,
+     "sha256": "1fc82681477a9b32959021403a21ace0d01f52fca2290a7bf2aaa74ee57d24f8"
     },
     {
      "path": "rec.param",
-     "size": 12233,
-     "sha256": "9275bca393378f6356ffa4a79d0a61c8beb38c0237e70aac9bb67eacb6f52d1f"
+     "size": 12225,
+     "sha256": "3bff62f07b69ed37fcc07701fbececc962eac389f4d6b894e29313a3e4b6f1b7"
     },
     {
      "path": "rec.yml",
@@ -201,9 +201,9 @@
   {
    "name": "ckb28_rec",
    "archive": "ckb28_rec.zip",
-   "archive_size": 7310136,
-   "archive_sha256": "6032f3e6b35d6a1090352642515203018cc8cf31c7284d22959d8d2c726092be",
-   "unpacked_size": 7927320,
+   "archive_size": 3581673,
+   "archive_sha256": "d998f6daa4a0f7f61c30b68260394af050588cdd6c11996e0c96f84113707059",
+   "unpacked_size": 3995280,
    "required": false,
    "profiles": [
     "fast",
@@ -226,8 +226,8 @@
     },
     {
      "path": "rec.bin",
-     "size": 7906404,
-     "sha256": "8b71bf2d9e34eb854cf41188ce4d7f0019bffdd85bc6b345978d891345a35bd8"
+     "size": 3974364,
+     "sha256": "c12d541f31096f96d4bdf638dee6ecf435d6a7a0776f1d9004a4dadc0c8eba81"
     },
     {
      "path": "rec.param",
@@ -242,11 +242,11 @@
    ]
   },
   {
-   "name": "cyrd_rec",
-   "archive": "cyrd_rec.zip",
-   "archive_size": 7301373,
-   "archive_sha256": "2dc977d229f317a47965713dacc796f68594349102bc9e89918af987c3f99540",
-   "unpacked_size": 7978373,
+   "name": "cyrd_rec_v2",
+   "archive": "cyrd_rec_v2.zip",
+   "archive_size": 3691919,
+   "archive_sha256": "45322f1121ee159702a999a32873c616a3e4decf7e7a1b9f7af5f5b66182a403",
+   "unpacked_size": 4021403,
    "required": false,
    "profiles": [
     "fast",
@@ -269,13 +269,13 @@
     },
     {
      "path": "rec.bin",
-     "size": 7956256,
-     "sha256": "26288ee21af12329c22a6c63ae172604a634c877cd2ebbfe838497a6cc9a07ea"
+     "size": 3999288,
+     "sha256": "f6b8d21204e13388815c96ce68afe7805bee204288ad8bed8256d160bc160ca0"
     },
     {
      "path": "rec.param",
-     "size": 12223,
-     "sha256": "286917b8e5f074c3a494a853d2f6ddea4eab802b37b7eb4a6be4529ca2a0f907"
+     "size": 12221,
+     "sha256": "4bc6efb6cfdebe3985c6b9f1c50830aae0c3d4af727843132398fe438dc722d6"
     },
     {
      "path": "rec.yml",
@@ -287,8 +287,8 @@
   {
    "name": "lang_route_v3",
    "archive": "lang_route_v3.zip",
-   "archive_size": 22215,
-   "archive_sha256": "47bc8f64b888ae3ccdd905a7ce7cec4d0742eab3724595c25caf701f03d56167",
+   "archive_size": 22216,
+   "archive_sha256": "e99d2c00b11efce265abf4816b83fe2a6eff4c9521b4410d74cfcf6ae092d35e",
    "unpacked_size": 42091,
    "required": false,
    "profiles": [
@@ -308,11 +308,11 @@
    ]
   },
   {
-   "name": "latd_rec",
-   "archive": "latd_rec.zip",
-   "archive_size": 7298975,
-   "archive_sha256": "0f992164a85fed10d83dcbc0897654cdd1df3ab4d21dbd27ab61b417f6651df4",
-   "unpacked_size": 7971205,
+   "name": "latd_rec_v3",
+   "archive": "latd_rec_v3.zip",
+   "archive_size": 3680099,
+   "archive_sha256": "90ed961cd111b9c943ef7c27ea34846db28d6bf079d2dbfa58d7c94610c3b885",
+   "unpacked_size": 4017632,
    "required": false,
    "profiles": [
     "fast",
@@ -335,13 +335,13 @@
     },
     {
      "path": "rec.bin",
-     "size": 7949480,
-     "sha256": "ab8f6e1393184a364ae990b6e56a9c716888d1c09fcba8239b27ef54750fb2f9"
+     "size": 3995900,
+     "sha256": "00c6b20e6ab7efebc76e9ba236ccb0c5a98c162692d3b196e84edbe56c1fce47"
     },
     {
      "path": "rec.param",
-     "size": 12220,
-     "sha256": "c7a0b72bd4dc1a34df6a3fa7abf0e2db53baeb2cc66fed6c0a447fa4251f3157"
+     "size": 12227,
+     "sha256": "2b870885efd1712fccd027fb96031d741947f20932892fbd0deaa8d4f7bf55c6"
     },
     {
      "path": "rec.yml",
@@ -353,8 +353,8 @@
   {
    "name": "lex_ar_v1",
    "archive": "lex_ar_v1.zip",
-   "archive_size": 1423599,
-   "archive_sha256": "5fa176ff84811f55fc0a126cccc5a51a6e1b7795a2538cc9276f330887c5f351",
+   "archive_size": 1423600,
+   "archive_sha256": "4326bd7d14441af49682773ee07f63020487e4abc5122c1acc84fae49e7c2fe9",
    "unpacked_size": 3759563,
    "required": false,
    "profiles": [
@@ -377,7 +377,7 @@
    "name": "lex_ckb_v1",
    "archive": "lex_ckb_v1.zip",
    "archive_size": 703556,
-   "archive_sha256": "33f7b50e52726c22bf65e37e888d49a13b913f3d573ea1628a3d1139b7ad45c3",
+   "archive_sha256": "0ea1d290f72687b824334026d3584ccd10f7aa10fb4e4077d0ece5dc36cd9833",
    "unpacked_size": 1941166,
    "required": false,
    "profiles": [
@@ -399,9 +399,9 @@
   {
    "name": "script_cls_v5",
    "archive": "script_cls_v5.zip",
-   "archive_size": 349703,
-   "archive_sha256": "59ab63ee1d56ac00501d2a405b8e1b1378e1e044c2844911a6cc4727059ada78",
-   "unpacked_size": 371979,
+   "archive_size": 265370,
+   "archive_sha256": "b596f1f21c261645a6a6667863da59b2421dc03c0516bf08069666c1a1e1164c",
+   "unpacked_size": 280755,
    "required": true,
    "profiles": [
     "fast",
@@ -424,8 +424,8 @@
     },
     {
      "path": "script_cls.ncnn.bin",
-     "size": 370048,
-     "sha256": "0bd3959dc244db8d58bc9eb8233b29b8bdee9a8f8c1b8fc88a917d35fe4e689a"
+     "size": 278824,
+     "sha256": "9ae8345cc8cb331f830f37d1e36929d436cbf424b4317b9aa6405576016cacad"
     },
     {
      "path": "script_cls.ncnn.param",
@@ -437,9 +437,9 @@
   {
    "name": "script_cls_v6",
    "archive": "script_cls_v6.zip",
-   "archive_size": 359275,
-   "archive_sha256": "063d0b7c257c50b8e61223fa0973e17b8b9749fce936b8996216365225b7677a",
-   "unpacked_size": 382101,
+   "archive_size": 270509,
+   "archive_sha256": "39cc68574bc1740f647d76bb877ab95788e167da936451ac73ff80afd140f374",
+   "unpacked_size": 285981,
    "required": false,
    "profiles": [
     "fast",
@@ -462,8 +462,8 @@
     },
     {
      "path": "script_cls.ncnn.bin",
-     "size": 379908,
-     "sha256": "58248426618ec16e16666e0ec91fe842cef0bb16f28ab4a2399f5e929a174d6b"
+     "size": 283788,
+     "sha256": "b741406919255c1a08742ae2a5e29a123c3c336131bb4f4a4b3c811f7f61cc00"
     },
     {
      "path": "script_cls.ncnn.param",
@@ -476,7 +476,7 @@
    "name": "tess/armenian",
    "archive": "tess__armenian.zip",
    "archive_size": 3883923,
-   "archive_sha256": "8bdf7084c7dc0894d133d757946f2b1c52e0425707374a3c46c00a2a1fcbe744",
+   "archive_sha256": "3d563f04079eefe8a1058d5ccfabdca1b05e4ff7a1e80c4dec31a9c8d41dfe48",
    "unpacked_size": 7879918,
    "required": false,
    "profiles": [
@@ -504,7 +504,7 @@
    "name": "tess/bengali",
    "archive": "tess__bengali.zip",
    "archive_size": 2981104,
-   "archive_sha256": "88eab27c6c9b6f0170593cbbbbddfc2a77af794d7640f8f29f67b3fee7823a59",
+   "archive_sha256": "9db9a8fc8a74696c3be5ab734a8b435314af87566264d4338d0b423ff2eff24a",
    "unpacked_size": 5712250,
    "required": false,
    "profiles": [
@@ -532,7 +532,7 @@
    "name": "tess/georgian",
    "archive": "tess__georgian.zip",
    "archive_size": 3498381,
-   "archive_sha256": "06133ad2c862a9932403468309931a76c2dd043bfdeeec2210b4286d966a53ef",
+   "archive_sha256": "164e50d4c202bdbd34980884cd8e92c14cf42223d43bf4d656cd1543acfe95ed",
    "unpacked_size": 6949874,
    "required": false,
    "profiles": [
@@ -560,7 +560,7 @@
    "name": "tess/hebrew",
    "archive": "tess__hebrew.zip",
    "archive_size": 2254441,
-   "archive_sha256": "f88dc70d72e72d2d5458b65ec2f3c494b850b71adfdaf71a8779622ada1a8191",
+   "archive_sha256": "8c0d6c76f2b979a254986cf2587d35b307f3ea8fafb58191f30984a7cb2f5260",
    "unpacked_size": 4866344,
    "required": false,
    "profiles": [
@@ -588,7 +588,7 @@
    "name": "tess/myanmar",
    "archive": "tess__myanmar.zip",
    "archive_size": 4002013,
-   "archive_sha256": "c8f1265a6be49d5549299290ef52a3c36b112251e7d9ecf509161a94feba6680",
+   "archive_sha256": "a98a7c1040604396a8df24f8a53479a311ad12434ef4e5a6fad60c5afd9b0c49",
    "unpacked_size": 7840497,
    "required": false,
    "profiles": [
@@ -616,7 +616,7 @@
    "name": "tess/oriya",
    "archive": "tess__oriya.zip",
    "archive_size": 3250808,
-   "archive_sha256": "3e65a15707add972ded7db0f7b8600b83ff0329f89abff13285695e651eed804",
+   "archive_sha256": "379d915d2a5b488ab5b5225f2f6277f3a78955d2a6447be0f15e5c94c0ed804a",
    "unpacked_size": 5744935,
    "required": false,
    "profiles": [
@@ -644,7 +644,7 @@
    "name": "tess/tamil",
    "archive": "tess__tamil.zip",
    "archive_size": 3233139,
-   "archive_sha256": "ac4b29b4784fe9ea9a016a74caaff7828a0aca671627b8c5e53a32eaa7617a15",
+   "archive_sha256": "fd4978b1c1dfc159119e02b88551aaeb7a3e96c9e00b50dac03f7f047458654f",
    "unpacked_size": 7089038,
    "required": false,
    "profiles": [
@@ -672,7 +672,7 @@
    "name": "tess/tibetan",
    "archive": "tess__tibetan.zip",
    "archive_size": 2998349,
-   "archive_sha256": "67d1c94630cfc1f6f37df10dec8b6eb0039e33c9aee5b080a110b78e957a52ba",
+   "archive_sha256": "526b7cb36b14212a1273015d18f5c9ad3cc7dbdbd248bad747ccffd360301023",
    "unpacked_size": 5699539,
    "required": false,
    "profiles": [
@@ -700,7 +700,7 @@
    "name": "tess_devanagari",
    "archive": "tess_devanagari.zip",
    "archive_size": 8201136,
-   "archive_sha256": "83e947f5ceb082a5fd76545dcc5aa98296054fde1e74c7399ea8eafeeca7c0a9",
+   "archive_sha256": "589b99cbc4af54777445b652a3dfc0c9ab614b6d057cda49b799e4b33f88e4f1",
    "unpacked_size": 17943881,
    "required": false,
    "profiles": [
@@ -728,7 +728,7 @@
    "name": "tess_int/ethiopic",
    "archive": "tess_int__ethiopic.zip",
    "archive_size": 2363840,
-   "archive_sha256": "d087e8d8909e3ae7ae2f58051295d84c400aa10737b6530692041c6fadde821b",
+   "archive_sha256": "dfe6329d39238783238a94a42aeed19e424b3b6800dae90ff499e0e0a0b46019",
    "unpacked_size": 5470122,
    "required": false,
    "profiles": [
@@ -756,7 +756,7 @@
    "name": "tess_int/gujarati",
    "archive": "tess_int__gujarati.zip",
    "archive_size": 2324914,
-   "archive_sha256": "269e7df894eb96509837b7a1639e918b267d1cbfe95658c00d0cb876084a3fbb",
+   "archive_sha256": "09e0cc9fe5e7f9d9102ca2bef1bdb3faf4e2f70e8c9d05f18a51bf9af2ccaa5e",
    "unpacked_size": 5017165,
    "required": false,
    "profiles": [
@@ -784,7 +784,7 @@
    "name": "tess_int/gurmukhi",
    "archive": "tess_int__gurmukhi.zip",
    "archive_size": 2610618,
-   "archive_sha256": "e907ed36c655c8dbe4747c5c94a8f5d28082b0846bdce574b87319318550e441",
+   "archive_sha256": "c105a6366215512c5813a51863cfdbabe4b53c874866821f595f67af5ef572d6",
    "unpacked_size": 4906736,
    "required": false,
    "profiles": [
@@ -812,7 +812,7 @@
    "name": "tess_int/kannada",
    "archive": "tess_int__kannada.zip",
    "archive_size": 3697985,
-   "archive_sha256": "37eb9ccf02ee5b5afaa4fc6fa7242ceb0c22e86ff9a6ea70c9c795a8587ca521",
+   "archive_sha256": "d133596e191dffa932ca6e66ede3fba62ca29be07fb31bfa3254d43992474c98",
    "unpacked_size": 7341777,
    "required": false,
    "profiles": [
@@ -840,7 +840,7 @@
    "name": "tess_int/khmer",
    "archive": "tess_int__khmer.zip",
    "archive_size": 1080290,
-   "archive_sha256": "a4f01331e2ae56c62178d5b3240b26c328ec4547ff2bb17a606c277fa492f5fb",
+   "archive_sha256": "87cbdd6513dc04b4a50978b0cdb94fa94eaf298e86247d81b7b5d63b2217f54d",
    "unpacked_size": 1446930,
    "required": false,
    "profiles": [
@@ -868,7 +868,7 @@
    "name": "tess_int/lao",
    "archive": "tess_int__lao.zip",
    "archive_size": 3711161,
-   "archive_sha256": "7d63577a2b7ce25fde1f987ce9e40f22fabcfc431b5b7842b545c88c94921841",
+   "archive_sha256": "95fb273bc7c3be05bebb718e1a06532f1bde0d4df7e3702ea101f5d42a5df2b2",
    "unpacked_size": 7055202,
    "required": false,
    "profiles": [
@@ -896,7 +896,7 @@
    "name": "tess_int/malayalam",
    "archive": "tess_int__malayalam.zip",
    "archive_size": 3946042,
-   "archive_sha256": "ae91b78d97505fbbdb8d503b6e3d6024df4277a812673e60bd471c7abde544e1",
+   "archive_sha256": "3d202f3e965e3f8d006e837f2488f6a0093f7df8df4f5cb9193c5ea84a3575a9",
    "unpacked_size": 9007352,
    "required": false,
    "profiles": [
@@ -924,7 +924,7 @@
    "name": "tess_int/sinhala",
    "archive": "tess_int__sinhala.zip",
    "archive_size": 1141710,
-   "archive_sha256": "491561d8b11dc38a82bdb79e94cc750c5c8518453eb37c48351c1e97d0d4e918",
+   "archive_sha256": "a48747fe2df03e1c6a38d77f82ad82afb47edfdc8b2fe037e5e02011193693c1",
    "unpacked_size": 1727465,
    "required": false,
    "profiles": [
@@ -952,7 +952,7 @@
    "name": "tess_int/telugu",
    "archive": "tess_int__telugu.zip",
    "archive_size": 3620657,
-   "archive_sha256": "15dfc9f57a558ba2437f831dbd2b7ec39215ecbcb00dd91da2bd2ef9ee8c6741",
+   "archive_sha256": "ff3ee06b1c6ba50a0250c99265294453a0222e1a35f94884c33b63816a7ff55d",
    "unpacked_size": 7170499,
    "required": false,
    "profiles": [
@@ -980,7 +980,7 @@
    "name": "tess_vie",
    "archive": "tess_vie.zip",
    "archive_size": 427218,
-   "archive_sha256": "cb136af255fab4f53113e4814e613a02b6e4922aef9ae9b70cce0f60c09018e3",
+   "archive_sha256": "2356c91686b61d7c921cd62cd202824e9ea30acc805e5004abcc0c4f781a781c",
    "unpacked_size": 531279,
    "required": false,
    "profiles": [
@@ -1007,9 +1007,9 @@
   {
    "name": "textline_ori_x025",
    "archive": "textline_ori_x025.zip",
-   "archive_size": 913632,
-   "archive_sha256": "fa1f1e14e6045099fd9306d9c63255d94af55cb53090edfbc55a8e3c8bb62d26",
-   "unpacked_size": 973315,
+   "archive_size": 466788,
+   "archive_sha256": "79f58a23473c04c7e4da7a231251e6ad0d3cee40842e501814c6546cbb051958",
+   "unpacked_size": 493811,
    "required": false,
    "profiles": [
     "best",
@@ -1031,8 +1031,8 @@
     },
     {
      "path": "orient.ncnn.bin",
-     "size": 965612,
-     "sha256": "f9d4151626e9fd3516adcd7b3f88f97cebfc8a441631d693f07f1832c20872f5"
+     "size": 486108,
+     "sha256": "edb34ab0bf0fe3028dc324d1ed8508ad366292ba2eac90775aaacf5c0a28b921"
     },
     {
      "path": "orient.ncnn.param",
@@ -1044,9 +1044,9 @@
   {
    "name": "v5_packs_ip/ocr-arabic",
    "archive": "v5_packs_ip__ocr-arabic.zip",
-   "archive_size": 7315268,
-   "archive_sha256": "a77f0d66d43c4810a0c11dcc56a8bf2bd9d54a99368f1b51341b2747f892c3cf",
-   "unpacked_size": 7927556,
+   "archive_size": 3508405,
+   "archive_sha256": "60501e43603c71720e0ec3ed148c81f4b8d6902e3f255571e3a34d67c2e57428",
+   "unpacked_size": 3995516,
    "required": false,
    "profiles": [
     "fast",
@@ -1069,8 +1069,8 @@
     },
     {
      "path": "rec.bin",
-     "size": 7906404,
-     "sha256": "4780bb73db974dcd968ae787ee6e5741ba149310a3df0765d9afc6cacbcdd4d2"
+     "size": 3974364,
+     "sha256": "80b1374d11c30fba401fc5bf0969d5e721259bb41617ab2cc0fa5b4d8be4a5ea"
     },
     {
      "path": "rec.param",
@@ -1087,9 +1087,9 @@
   {
    "name": "v5_packs_ip/ocr-devanagari",
    "archive": "v5_packs_ip__ocr-devanagari.zip",
-   "archive_size": 7235059,
-   "archive_sha256": "be714c1af9931280b131adb4b0f9d5c3c5056b7e775335c396f7207aeaf0bb00",
-   "unpacked_size": 7839322,
+   "archive_size": 3625622,
+   "archive_sha256": "1fc6414cb6f6f6a93066de8c29eabaf38d476ac960110b82836265c2b86b1c71",
+   "unpacked_size": 3950598,
    "required": false,
    "profiles": [
     "fast",
@@ -1112,8 +1112,8 @@
     },
     {
      "path": "rec.bin",
-     "size": 7819768,
-     "sha256": "33879b7a00d5847406d4bdf1ddc1f0b68a648e6fcc9993f0ad55ce1d321cac84"
+     "size": 3931044,
+     "sha256": "03b2070881e1132727d524eeedb154d259ad65b512603043351bdc235788bf1d"
     },
     {
      "path": "rec.param",
@@ -1130,9 +1130,9 @@
   {
    "name": "v5_packs_ip/ocr-greek",
    "archive": "v5_packs_ip__ocr-greek.zip",
-   "archive_size": 7189465,
-   "archive_sha256": "8543452d3def19e274054db523d099b8e6811a505db44c01023381568d4334da",
-   "unpacked_size": 7733204,
+   "archive_size": 3576708,
+   "archive_sha256": "e577a251cd4b2417687f770776975d37779e0aba358356d3c025265590b936cf",
+   "unpacked_size": 3896268,
    "required": false,
    "profiles": [
     "fast",
@@ -1155,8 +1155,8 @@
     },
     {
      "path": "rec.bin",
-     "size": 7716192,
-     "sha256": "a3191739f25f50f470f3c5eac032c27c9ca3bce69d08673a72c80ff7f9d252b2"
+     "size": 3879256,
+     "sha256": "8ec467ec1a787bec534e5b364cb5ecf1de57765515d7aca35c66ea97f9a35f04"
     },
     {
      "path": "rec.param",
@@ -1173,9 +1173,9 @@
   {
    "name": "v5_packs_ip/ocr-korean",
    "archive": "v5_packs_ip__ocr-korean.zip",
-   "archive_size": 8080565,
-   "archive_sha256": "6ba0eba361d1edec864388769db8e015ec6ef6866ea72d2d85db40b1dc948c3e",
-   "unpacked_size": 13482309,
+   "archive_size": 4085257,
+   "archive_sha256": "cb88e5d9e7b3d38845d5754cabc523cd1b2af6be7067d92be33a93f2f35d3628",
+   "unpacked_size": 6840353,
    "required": false,
    "profiles": [
     "fast",
@@ -1198,8 +1198,8 @@
     },
     {
      "path": "rec.bin",
-     "size": 13326236,
-     "sha256": "14cac4b33d5b163b3d25436ff9ae7c620744372164fa14b0675a7502eb75dfba"
+     "size": 6684280,
+     "sha256": "2f57403e0646dcc1b2bf53d5d0d971aa0e189f860be7df700b05ba47c0b7e456"
     },
     {
      "path": "rec.param",
@@ -1216,9 +1216,9 @@
   {
    "name": "v5_packs_ip/ocr-latin",
    "archive": "v5_packs_ip__ocr-latin.zip",
-   "archive_size": 7299932,
-   "archive_sha256": "7df72178e363910ac3b1549e91e23392d3bb46e7c4df9e545d1ac6da609758e3",
-   "unpacked_size": 7971490,
+   "archive_size": 3657853,
+   "archive_sha256": "edf3f167bfbdba0270468747ec43e13792e5788c528257cea35b42f6511ebd0d",
+   "unpacked_size": 4017910,
    "required": false,
    "profiles": [
     "fast",
@@ -1241,8 +1241,8 @@
     },
     {
      "path": "rec.bin",
-     "size": 7949480,
-     "sha256": "49df8536bd1caf3240ae035623964d589d97e013c7e133064373f16a4643bc6e"
+     "size": 3995900,
+     "sha256": "88dbd8dcbfb36ab6c01dd7d9cda73d48dad88613008bcfa6f19bfeb13b8c7d46"
     },
     {
      "path": "rec.param",
@@ -1259,9 +1259,9 @@
   {
    "name": "v5_packs_ip/ocr-thai",
    "archive": "v5_packs_ip__ocr-thai.zip",
-   "archive_size": 7255788,
-   "archive_sha256": "4e6a0a9dbe90f245a059f106cc3d64cea2f28bff8dd8a082a478725425fc3268",
-   "unpacked_size": 7817469,
+   "archive_size": 3631258,
+   "archive_sha256": "32e0736e0de028cae6674e1dd8dd3d113da0fdeff3f02b3bdfb26aff772a0add",
+   "unpacked_size": 3939393,
    "required": false,
    "profiles": [
     "fast",
@@ -1284,8 +1284,8 @@
     },
     {
      "path": "rec.bin",
-     "size": 7798472,
-     "sha256": "92fcbfca916abee8ffd9a22814bbbeddac099086217254c63c237cbbe19acd3a"
+     "size": 3920396,
+     "sha256": "319012f52a2a42f4d7a01cf37397ab72f8f96b5a591fe42796a55e41b04fd766"
     },
     {
      "path": "rec.param",
@@ -1302,9 +1302,9 @@
   {
    "name": "v6_small_det_fg",
    "archive": "v6_small_det_fg.zip",
-   "archive_size": 7556981,
-   "archive_sha256": "bbce5cc6328afd9a68a2831d8739cf1b28455ce127767ce2cd4b10076c450ce2",
-   "unpacked_size": 9832814,
+   "archive_size": 3632520,
+   "archive_sha256": "701ecfaa7ce88f1f3a9adab937fbc5366ff116a8a5f139e73565ae2f3465ef88",
+   "unpacked_size": 4990142,
    "required": false,
    "profiles": [
     "best",
@@ -1321,8 +1321,8 @@
     },
     {
      "path": "det.ncnn.bin",
-     "size": 9813748,
-     "sha256": "720620c709ae18566e037f5ac086075553118c91fa2d289af405060e7d047357"
+     "size": 4971076,
+     "sha256": "67805119bad5d115770d9e2354e88c64ceb7e57f891646b06c39ac0d6b973025"
     },
     {
      "path": "det.ncnn.param",
@@ -1334,9 +1334,9 @@
   {
    "name": "v6_small_rec_fg",
    "archive": "v6_small_rec_fg.zip",
-   "archive_size": 18427773,
-   "archive_sha256": "ceb2da78d53436d7b7ceb0c4cbdeaacdfdee2195854e6f66fb2f8ac7e26ca3ed",
-   "unpacked_size": 21155422,
+   "archive_size": 9039167,
+   "archive_sha256": "1d961df81f1ab5d1825e615b5df15c4fb44e1ab8991a8f2d45efc0776be6dace",
+   "unpacked_size": 10651074,
    "required": false,
    "profiles": [
     "fast",
@@ -1359,8 +1359,8 @@
     },
     {
      "path": "rec.ncnn.bin",
-     "size": 21066500,
-     "sha256": "40f8afb7b9d835e8f5b7d03bd08d74d0f762b27999d05ffdf4644c1c4b24f798"
+     "size": 10562152,
+     "sha256": "04934853c0ab9d3217bf08f19c8ec7b4c2de8908c7749f311e9bb31b5251fb82"
     },
     {
      "path": "rec.ncnn.param",
@@ -1370,11 +1370,11 @@
    ]
   },
   {
-   "name": "v6_small_rec_side",
-   "archive": "v6_small_rec_side.zip",
-   "archive_size": 18927910,
-   "archive_sha256": "1d11b3b27fb3f7b38b2a7bdbc84a598cc6ae693740eb6960477b93e21e8a16dc",
-   "unpacked_size": 21155422,
+   "name": "v6_small_rec_side_v3",
+   "archive": "v6_small_rec_side_v3.zip",
+   "archive_size": 5747043,
+   "archive_sha256": "c80f9ef78672d6c874bfcb82d4546b384821a2252f31c1b785c801a2f5604ff1",
+   "unpacked_size": 6194294,
    "required": false,
    "profiles": [
     "fast",
@@ -1387,32 +1387,32 @@
    "files": [
     {
      "path": "cfg.txt",
-     "size": 78,
-     "sha256": "a6b1e0c1d0b5318f5f98dd999819bffcec38f51c898aa574580802fe6007ad34"
+     "size": 76,
+     "sha256": "5f911904804db5808234fb8fcfa932e9b68fc74e59b84721d9f0379fcc184163"
     },
     {
      "path": "dict.txt",
-     "size": 74947,
-     "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+     "size": 1759,
+     "sha256": "88d3b54e837063021313ab19e6cca90a36367ff4dfd9423957da210c86756125"
     },
     {
      "path": "rec.ncnn.bin",
-     "size": 21066500,
-     "sha256": "f03be5540146a646ae5eabf099120a0776156cec31f9b9ae22f9cfbf8173ff1f"
+     "size": 6178564,
+     "sha256": "25599f4571c26ffa3f5c23b8eb3b19e44fd3c6823859cdfbdb25b2b569f94ae5"
     },
     {
      "path": "rec.ncnn.param",
-     "size": 13897,
-     "sha256": "038411cb0378b650c908bfbb4a7afffc8add1239b8b587bc87e79e151ce3493b"
+     "size": 13895,
+     "sha256": "0d4de37b31ba0fcfe83c827dff1e3f6f030f1a13ab59b4f1d79ad8ea187fa38d"
     }
    ]
   },
   {
    "name": "v6_tiny_det_fg",
    "archive": "v6_tiny_det_fg.zip",
-   "archive_size": 1588809,
-   "archive_sha256": "efea6e50974ba7960b26e00b2930f7601924da92257324b9ad10971cf92e7ae7",
-   "unpacked_size": 1732957,
+   "archive_size": 838490,
+   "archive_sha256": "a94d19c87fc25b273e4931251bfb6982dd54be9bd2ecbd35577ee017006ff720",
+   "unpacked_size": 904349,
    "required": true,
    "profiles": [
     "fast",
@@ -1430,8 +1430,8 @@
     },
     {
      "path": "det.ncnn.bin",
-     "size": 1713956,
-     "sha256": "9dc49021a5a3b53eeec0e9d68392f07eaff871ae3de36346e7bac5d21d0d749a"
+     "size": 885348,
+     "sha256": "447d0bca6962abab236529f65ce51e7fea2f6f6b2a91063d03dc82138eef0b61"
     },
     {
      "path": "det.ncnn.param",
@@ -1443,9 +1443,9 @@
   {
    "name": "v6_tiny_rec_fg",
    "archive": "v6_tiny_rec_fg.zip",
-   "archive_size": 4111012,
-   "archive_sha256": "b320d1fd64b19cd12aed9159e8a78940cf95568a431eca80b4ba88461357b32d",
-   "unpacked_size": 4452350,
+   "archive_size": 2075075,
+   "archive_sha256": "2daba57009f5cd09a7270719c3c312cf5d34409ea647f53f11fc20717a3c60ba",
+   "unpacked_size": 2254778,
    "required": true,
    "profiles": [
     "fast",
@@ -1468,8 +1468,8 @@
     },
     {
      "path": "rec.ncnn.bin",
-     "size": 4417276,
-     "sha256": "c33d959c5eb3937eed6039ee5080734c83639399ddf5acfed2ee4feaabcdd919"
+     "size": 2219704,
+     "sha256": "88ca22ea00ebdf81042a457a3fbc781692ded2e9980a9f315757905793be955b"
     },
     {
      "path": "rec.ncnn.param",
@@ -1482,7 +1482,7 @@
    "name": "word_table_v1",
    "archive": "word_table_v1.zip",
    "archive_size": 4900031,
-   "archive_sha256": "12c488243b789b0419a9d2932735d9bc63221527725b8fc27f5155e15da53898",
+   "archive_sha256": "f92503653208fd9de8a01de03c1af8465c3625d82cddb081a2eb056dc7e94fcc",
    "unpacked_size": 6256644,
    "required": false,
    "profiles": [

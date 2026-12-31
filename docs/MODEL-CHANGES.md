@@ -256,9 +256,8 @@ the stock models are unchanged unless a section below says otherwise.
   `engine/README.md` (`--page-prior`).
 - Second cascade reader (`--cascade-rec2 DIR --cascade2-margin F --cascade2-revive F`, off by
   default): an optional third reading (e.g. PP-OCRv6_manga rec) for lines the cascade did not
-  settle. Not used in any profile (accurate +0.0008 F1 for about 2x time on the SD845).
-- Recognition scheduler (`--sched stream`, default; `--sched legacy` keeps the old batch
-  order): one shared queue for base reads, cascade re-reads and TTA re-reads, with per-line
+  settle. Not used in any profile (accurate +0.0008 F1 for about 2x time on the Snapdragon 845).
+- Recognition scheduler (since 29 Dec the only one; the old batch order was removed): one shared queue for base reads, cascade re-reads and TTA re-reads, with per-line
   chains so a line's re-read starts as soon as its base read finishes. Output is identical;
   SD845 realdev best p95 798 -> 662 ms.
 - Re-read gates (`--cascade-gate any|all|mean|minp|margin`, `--cascade-minp-below F`,
@@ -457,8 +456,8 @@ the phone warmed).
   the Snapdragon 662 (Android 16 GSI on the original vendor image) return no session
   (`perf hint: createSession failed`, printed once): there the hint is a no-op and timings are
   unchanged (Snapdragon 845 realdev40 p50 402 ms; SD662 fast 850-877 vs 852-896 ms). Which phones support
-  it: (Tensor phones, recent Samsung,
-  Qualcomm and Dimensity flagships; not old vendor images). Code: `engine/src/perf_hint.cpp`.
+  it: Tensor phones, recent Exynos,
+  Snapdragon and Dimensity flagships; not old vendor images. Code: `engine/src/perf_hint.cpp`.
 
 ## Snapdragon 662 / 865 checks (20 Dec, no model shipped)
 
@@ -802,6 +801,47 @@ Word F1, `best`, host:
 
 Pages of these languages are read twice: on a Tensor G4 the Urdu practice pages take 188 -> 264 ms on average, the web pages 577 -> 697 ms. Other pages
 cost nothing. Still weak: Sindhi (0.41-0.43), South Azerbaijani (0.44-0.67) and Western Punjabi (0.17, one page).
+
+**Trained again at natural line width (29 Dec, in use).** The first training squeezed every line to 40 reading steps (see "Two faults when
+fine-tuning PaddleOCR readers"). From the official weights on 600,000 generated lines of the same kinds, one epoch (10,534 steps, learning rate 3e-4)
+on a Colab L4, 266 minutes with the set-up. Generated held-out lines after training, at natural width:
+
+| lines | read without any error | character errors | character errors reported for the first training |
+|---|---:|---:|---:|
+| Urdu, Nastaliq | 0.645 | 3.6 % | 11.7 % |
+| Urdu, Naskh | 0.794 | 2.0 % | 9.5 % |
+| Uyghur | 0.829 | 1.5 % | 5.3 % |
+| Persian | 0.810 | 1.7 % | 8.6 % |
+| Pashto | 0.576 | 3.8 % | 12.6 % |
+| Sindhi | 0.646 | 3.5 % | 9.3 % |
+| Arabic | 0.740 | 2.9 % | 9.0 % |
+
+The last column was measured when the first reader was trained, so it is a guide and not an exact comparison.
+
+The pack in use is half the new and half the old weights, chosen on `web_ara/dev`. Two page rules of the engine changed with it:
+
+- **Kurdish trial.** The Kurdish reader took a page only when it was surer than this reader by more than 0.03. The new reader is 0.03 to 0.10 surer on Kurdish photos,
+  so it kept two of them and ckb_ext_a lost 0.004. Now the surer reader takes the page. On the nine development pictures that reach the rule this is right every time,
+  but the margin is small (-0.005 on an Urdu page, +0.013 on the nearest page of the Kurdish reader).
+- **Heh on Kurdish pages.** One Kurdish-only letter anywhere made the engine write every `ه` of the page as `ە`. A misread logo was enough: a Pashto page of `web_lang3` fell
+  from 0.88 to 0.63, and a Persian and a South Azerbaijani page of `web_ara/dev` were wrong with the old reader too. A page with 10 or more `ه` now needs at least half
+  as many Kurdish-only letters. Kurdish photos of the development sets have at most 6 `ه`, so none of them changes.
+
+Tested in the engine (every picture that asks this reader or has a Kurdish-only letter in its output; 58 sets):
+
+| set | `fast` | `best` | `accurate` |
+|---|---|---|---|
+| web_ara/dev | 0.6763 -> 0.7102 | 0.6744 -> 0.7085 | 0.6753 -> 0.7095 |
+| of that, from the heh rule | +0.0188 | +0.0188 | +0.0189 |
+| web_ara/test (not used for any choice) | 0.7445 -> 0.7546 | 0.7436 -> 0.7540 | 0.7441 -> 0.7549 |
+| web_lang2 | 0.8294 -> 0.8321 | 0.8294 -> 0.8320 | 0.8322 -> 0.8348 |
+| web_lang3 | 0.8330 -> 0.8381 | 0.8378 -> 0.8428 | 0.8404 -> 0.8454 |
+| real_cts200 | 0.9204 -> 0.9212 | 0.9145 -> 0.9153 | 0.9124 -> 0.9135 |
+| scene_kurdish | 0.4263 -> 0.4263 | 0.4844 -> 0.4878 | 0.4794 -> 0.4828 |
+| ckb_ext_a | 0.5519 -> 0.5524 | 0.5415 -> 0.5420 | 0.5367 -> 0.5373 |
+
+No set loses more than 0.0001. The first run of the held-out sets failed on `web_lang3` (-0.0067 in `best` and `accurate`), and that failure led to the heh rule. Its numbers come from
+development pages, but `web_lang3` is no longer an independent check of it. Not timed on phones; the size of the reader is the same.
 
 ### No upside-down or grey re-reads for Tesseract lines (22 Dec)
 
@@ -1228,6 +1268,58 @@ Share of lines read without any error, generated held-out sets (stage 1; the ave
 | screen text | 0.735 | 0.831 |
 | long lines | 0.663 | 0.870 |
 
+**Trained again at natural line width (28 Dec, in use).** The first training squeezed every line to 40 reading steps (see "Two faults when
+fine-tuning PaddleOCR readers"). The same two stages from the official weights, without the squeeze; two trials of 400 steps
+showed no difference between frozen and free batch-norm statistics (0.709 and 0.711), so they are free. 3435 and 2900 steps on a Colab L4, 173 minutes with
+the set-up. Share of generated held-out lines read without any error (each stage has its own sets):
+
+| | first training | natural width |
+|---|---:|---:|
+| stage 1, mean of the five sets | 0.762 | 0.828 |
+| stage 2, mean of its five sets | 0.601 | 0.776 |
+
+The large gain on generated lines is a small one on real pictures. Tested in the engine (58 development sets, `fast`; only the 2,269 pictures
+that ask this reader are read again):
+
+| reader | web_lang | handwriting_ukrainian | sets below -0.002 |
+|---|---:|---:|---|
+| in use before | 0.8839 | 0.1415 | |
+| stage 1 | 0.8774 | 0.1637 | web_lang, ckb_ext_a |
+| stage 2 | 0.8819 | 0.1426 | script_pages_georgian, web_lang |
+| average of both | 0.8863 | 0.1610 | script_pages_georgian, ckb_ext_a |
+| 75 % that average, 25 % the reader before | 0.8866 | 0.1704 | none |
+| **half and half** (in use) | 0.8862 | 0.1678 | none |
+
+The losses on the Georgian and Kurdish sets come from one picture each: the reader also sees lines of other scripts, and what it writes there can tip a decision for the page.
+Half and half had fewer small losses than 75 %. It then passed `best` and `accurate` (web_lang +0.0021 in both, handwriting_ukrainian +0.027, user_v3d +0.006; the worst set is
+x_curved_totaltext with -0.0011) and the held-out sets (real_bench300, real_cts200, web_51nb, web_lang3, scene_kurdish) in all three profiles.
+Pack: the average of both stages, averaged again with the pack before.
+
+**`latd_rec` trained again the same way (29 Dec, in use).** One stage from the official weights on the same kind of 360,000 lines, learning rate 2e-4,
+5729 steps on a Colab L4, 141 minutes with the set-up. The pack in use is half the new and half the old weights. Share of generated held-out lines
+read without any error at natural width (4,500 lines, ncnn packs, reader alone):
+
+| lines | before | **half and half** (in use) | new alone |
+|---|---:|---:|---:|
+| accented words, fonts never seen | 0.712 | 0.743 | 0.761 |
+| accented words, fonts seen | 0.771 | 0.821 | 0.794 |
+| plain words, fonts never seen | 0.781 | 0.802 | 0.796 |
+| screen text | 0.917 | 0.938 | 0.939 |
+| long lines | 0.858 | 0.883 | 0.893 |
+
+On real pictures it is close to neutral, because the reader is only the second reading of unsure lines (58 development sets; user_v3d, text seen from the side,
+is not in the mean):
+
+| profile, reader | mean change | worst set | user_v3d |
+|---|---:|---|---:|
+| `fast`, half and half | +0.0003 | x_scene_arabic -0.0013 | +0.0056 |
+| `fast`, new alone | +0.0003 | curved_totaltext -0.0012 | below 0.0005 |
+| `fast`, 75 % new | +0.0002 | curved_totaltext -0.0052 (fails) | +0.0058 |
+| `best`, half and half | -0.0000 | x_curved_totaltext -0.0016 | +0.0049 |
+| `accurate`, half and half | +0.0000 | x_curved_totaltext -0.0016 | +0.0049 |
+
+The held-out sets (real_bench300, real_cts200, web_51nb, web_lang3, scene_kurdish) pass in all three profiles; the only change of 0.0005 or more is scene_kurdish +0.0016 in `best` and `accurate`.
+
 The new Cyrillic reader has one weakness: it writes Latin capitals with Cyrillic look-alikes ("Соруright", all but the last
 letters Cyrillic). Rules in the engine keep it from Latin text: lines of unknown script (`other_symbol`) no longer go to
 the Cyrillic reader (`--rec-other_symbol`), a Latin line only becomes Cyrillic when the Cyrillic reading has known words or
@@ -1484,7 +1576,10 @@ Found while preparing the fine-tune for 3D lettering; both are worked around the
 1. **Lines are squeezed to 40 reading steps in training.** The PPLCNetV3 and PPLCNetV4 backbones pool the width to a fixed 40 steps in training mode,
    but use width / 8 when reading. With lines of varying width the reader is then trained on another scale than it is used with, and long lines can have
    more letters than steps. The training code here uses width / 8 in both modes. The fine-tuned readers `cyrd_rec`, `latd_rec` and `arx113_rec`
-   were trained before this was known. They passed their gates as they are; whether training them again would help is not known.
+   were first trained before this was known. All three were trained again at natural width on 28 and 29 Dec: a small gain on real pictures for `cyrd_rec`, nearly
+   neutral for `latd_rec` (both in section 18), better on web pages in Arabic script for `arx113_rec` ("Second Arabic-script reader"). The new packs ship as
+   `cyrd_rec_v2` and `arx113_rec_v2`, and the Latin one averaged with the official weights as `latd_rec_v3`, because a directory name stands for one set of weights;
+   the text of this file uses the names without a number.
 2. **Batch-norm statistics drift** when batches hold few or similar lines: the loss on lines the reader already reads rose from about 0 to over 100.
    The training code here keeps the statistics frozen.
 
@@ -1605,3 +1700,237 @@ Held-back sets, four pictures affected: real_bench300 +0.0002 / +0.0003, scene_k
 | small screenshots | 469 -> 654 | 3989 -> 6126 |
 
 Peak memory on them: up to 142 MB more on the Snapdragon 845 (at most 400 MB) and up to 276 MB more on the 662 (at most 565 MB).
+
+## Changes of 29 and 30 December (engine changes and two new sets of weights, on in all three profiles)
+
+What changed in the shipped models and settings.
+Numbers are word F1 of `fast` on the phones (Snapdragon 865, Snapdragon 845, Dimensity 6100+, which share the development pictures); intervals are 95 %
+over groups of source pictures.
+
+**Base reader without empty columns on screenshots (`--rec-tight 1`).** Line crops were padded to a multiple of 32 pixels. A reader without attention layers
+(`v6_tiny_rec_fg`) sees only its near surroundings, and the empty columns at the end of a line cost it letters. On screenshots its width is now rounded to 8 pixels
+with nothing added. Readers with attention layers keep the padding they were trained with.
+
+| rule | screenshots | photos | remarks |
+|---|---:|---:|---|
+| base reader, all pictures | +0.0037 (+0.0012 to +0.0071) | -0.0003 | street signs lose |
+| base reader, screenshots only (**on**) | +0.0036 | -0.0005 | 8 sets better, 3 below the limit: scr_thumb -0.0046, scr_p_fhd_feed -0.0034, x_curved_totaltext -0.0026 |
+| fixed end of 16 pixels for the attention readers | | | web_ara -0.011, x_scene_arabic -0.009, scene_latin -0.0085: rejected |
+
+**Latin check reader `latd_rec_v3`.** The equal average of `latd_rec_v2` and the official weights it was trained from (`latin_PP-OCRv5_mobile_rec`, Apache-2.0),
+converted like its predecessor. No training. Screenshots +0.0034 (+0.0020 to +0.0051), memes +0.0081 (+0.0040 to +0.0127), photos +0.0025 (0 to +0.0055), English
+handwriting +0.0069; no set below the limit. Rendered side text -0.008 (-0.024 to +0.008), within the noise. 70 % renewed weights were slightly worse.
+The same average does not help the second Arabic-script reader (web_ara -0.032 at one half, -0.006 at 70 %), so `arx113_rec_v2` stays. The renewed Latin reader cannot replace
+`ocr-latin` either (screenshots -0.027, documents -0.080).
+
+**Side-text reader `v6_small_rec_side_v2`.** The weights of `v6_small_rec_side` with an output layer cut down to Latin letters, digits and signs: 21.2 -> 12.3 MB.
+8 of 1,761 pictures changed, no set by 0.001.
+
+**Reading order (`--reading-order 1`).** Lines are returned column by column. Neighbouring words in the right order: 0.7915 -> 0.8027 over all sets. The word score does not change.
+
+**Tested and left out:** leaving the side-text reader out on flat backgrounds (side text -0.036), one shared Arabic-script reader (Arabic photos -0.15, Kurdish pages
+-0.30 for the average of the three), `--screen-ink-prob` (45 of 108 regions the detector was silent on did hold text).
+
+## Which lines to keep (30 Dec; engine change, `--keep-rule 0.25`, on in all three profiles)
+
+Until now fixed limits on the confidence decided which lines are returned, but every reader counts differently: 0.8 from one reader is surer than
+0.9 from another. `src/keep_rule.cpp` weighs 31 statistics of a line (confidence, lowest letter probabilities, script classifier, detector score, size, length, kind of
+letters, known words, agreement of two readers, number of lines on the page) into the chance that its words are right: a logistic regression on 122,807 lines of the
+development pictures, read by three phones. A line below a quarter of the average chance of its page is dropped. A page that is hard to read as a whole keeps its lines.
+The rule works after the old limits and only drops.
+
+What the tests showed on the way:
+
+* Bringing rejected lines back does harm (screenshots -0.0009, 22 pictures better, 77 worse); the whole gain is in dropping.
+* The rule does not need to know the reader; without it no set falls below the limit, and the rule holds for other profiles.
+* The limit relative to the page makes a separate fixed limit useless.
+* First labels were wrong for handwriting_ukrainian, whose ground truth holds a line as one word; the labels now use the tokens of the scorer.
+
+Predicted by cross-validation on 6,078 pictures (fitted without the source picture): +0.0030 (95 % +0.0025 to +0.0035), 568 pictures better, 73 worse. Fitted without the
+whole family of the set (screenshots, memes, Arabic script, ...): +0.0029. These are the figures to go by. In the engine, `fast`, against the same build without the rule (the final weights are fitted on these pictures too):
+
+| pictures (three phones, 6,078) | word F1 | better / worse |
+|---|---:|---:|
+| all | +0.0032 (+0.0027 to +0.0038) | 590 / 86 |
+| screenshots | +0.0024 (+0.0018 to +0.0029) | 206 / 34 |
+| photos | +0.0058 (+0.0047 to +0.0070) | 342 / 47 |
+| documents, handwriting | +0.0004 (0 to +0.0010) | 17 / 3 |
+| script pages | +0.0004 (+0.0001 to +0.0008) | 12 / 1 |
+| rendered side text | +0.0025 (+0.0001 to +0.0063) | 4 / 0 |
+| memes | +0.0005 (-0.0003 to +0.0013) | 10 / 2 |
+
+No set below the limit of 0.002; the time does not change.
+
+## Second readings of `best` at the peak of each letter (30 Dec; `--gate-signal-frame peak`, `--cascade-minp-below 0.73`, `--tta-gate-below 0.4`)
+
+`best` reads a line again when its lowest letter probability or its margin is low. Both were taken at the first frame of a letter, where the
+probability is still rising; at the peak they find wrong lines better (area under the curve 0.776 against 0.733 for the probability, 0.764 against 0.700 for the margin). The limits were
+moved so that as many lines are read again as before. `best`, 4,052 pictures on two phones: +0.0004 (0 to +0.0009), screenshots +0.0010 (+0.0003 to +0.0017), 101 better, 52 worse; one set
+below the limit (curved_totaltext -0.0040, 2 of 27 pictures changed). `accurate` reads every line again and is not affected.
+
+## Everything since the readers of 29 December together
+
+The build of 29 December before these changes (readers `cyrd_rec_v2`, `latd_rec_v2`, `arx113_rec_v2`) against the final one, 6,078 development pictures shared by Snapdragon 865, Snapdragon 845 and Dimensity 6100+; word F1 per picture, 95 % intervals over groups of source pictures.
+
+| pictures | `fast` | `best` | `accurate` |
+|---|---:|---:|---:|
+| all | +0.0043 (+0.0026 to +0.0058) | +0.0024 (+0.0013 to +0.0034) | +0.0021 (+0.0011 to +0.0029) |
+| screenshots | +0.0074 (+0.0048 to +0.0105) | +0.0019 (-0.0014 to +0.0045) | +0.0028 (+0.0014 to +0.0041) |
+| photos | +0.0066 (+0.0048 to +0.0085) | +0.0039 (+0.0023 to +0.0056) | +0.0033 (+0.0020 to +0.0048) |
+| documents, handwriting | +0.0035 (-0.0023 to +0.0087) | +0.0022 (+0.0001 to +0.0045) | +0.0020 (+0.0003 to +0.0043) |
+| script pages | +0.0006 (+0.0002 to +0.0011) | +0.0005 (+0.0002 to +0.0008) | +0.0005 (+0.0002 to +0.0008) |
+| rendered side text | -0.0036 (-0.0172 to +0.0102) | -0.0023 (-0.0112 to +0.0043) | -0.0024 (-0.0112 to +0.0042) |
+| memes | +0.0050 (+0.0026 to +0.0078) | +0.0042 (+0.0010 to +0.0078) | +0.0026 (+0.0008 to +0.0049) |
+| better / worse | 799 / 245 | 648 / 246 | 560 / 197 |
+| sets below / above the limit of 0.002 | 0 / 30 | 0 / 29 | 0 / 26 |
+
+The single rendered 3D set user_v3d is no part of the limit per set (it is what the row "rendered side text" shows). `--rec-tight` stays on in `best` too: without it 5 of 21 sets of screens fall
+below the limit and 145 pictures get worse against 105 better (two phones).
+
+Median time per picture in the same runs, before and after (Snapdragon 865 / 845 / Dimensity 6100+; no alternating runs, so only a rough check): `best` 560 to 546, 768 to 744, 643 to 637 ms; `accurate` 636 to 617,
+920 to 874, 749 to 741 ms. `fast` in alternating runs: Snapdragon 845 median 667 to 668 ms, mean 846 to 816 ms.
+
+Held-out sets, read once at the end:
+
+| held-out set (`fast`, Snapdragon 662) | pictures | before | after | better / worse |
+|---|---:|---:|---:|---:|
+| real_bench300 (screens) | 300 | 0.7375 | 0.7445 | 130 / 38 |
+| real_cts200 (many scripts) | 200 | 0.9219 | 0.9295 | 118 / 26 |
+| web_51nb (Chinese pages) | 62 | 0.6770 | 0.6886 | 34 / 20 |
+| web_lang3 (web pages, many languages) | 127 | 0.8387 | 0.8439 | 57 / 13 |
+| web_ara_test (Arabic-script pages) | 37 | 0.7542 | 0.7585 | 12 / 0 |
+| scene_kurdish (photos) | 40 | 0.4378 | 0.4521 | 11 / 1 |
+| per picture, all | 766 | | +0.0076 (+0.0059 to +0.0093) | 362 / 98 |
+
+The same sets in the other two profiles (Snapdragon 865):
+
+| held-out set | `best` | better / worse | `accurate` | better / worse |
+|---|---:|---:|---:|---:|
+| real_bench300 | 0.7392 -> 0.7448 | 115 / 32 | 0.7403 -> 0.7449 | 106 / 33 |
+| real_cts200 | 0.9152 -> 0.9213 | 106 / 37 | 0.9141 -> 0.9205 | 108 / 24 |
+| web_51nb | 0.7100 -> 0.7283 | 37 / 18 | 0.7392 -> 0.7441 | 25 / 19 |
+| web_lang3 | 0.8479 -> 0.8501 | 47 / 22 | 0.8496 -> 0.8523 | 47 / 18 |
+| web_ara_test | 0.7575 -> 0.7626 | 12 / 0 | 0.7575 -> 0.7626 | 12 / 0 |
+| scene_kurdish | 0.4694 -> 0.4727 | 11 / 1 | 0.4653 -> 0.4781 | 10 / 0 |
+| per picture, 766 | +0.0065 (+0.0044 to +0.0086) | 328 / 110 | +0.0058 (+0.0041 to +0.0074) | 308 / 94 |
+
+# Changes of 31 December
+
+## Networks at half size (31 Dec, the format of the release)
+
+`python3 tools/opt_ncnn.py IN OUT --half --full-kinds conv3x3` stores weights as 16-bit numbers and leaves the layers as they are. All networks of the three profiles together: 135.3 -> 68.2 MB.
+
+ncnn expands the numbers when it loads them. A processor with 16-bit arithmetic (nearly all since 2018) rounds most weights to 16 bits anyway, so nothing is lost there. The exception are 3x3
+convolutions with stride 1: ncnn first transforms their weights in 32 bits (Winograd) and rounds afterwards, so weights that are already rounded end in slightly other values. Tried kind by kind on
+24 pictures (Snapdragon 865), only these made a difference; 1x1 and other convolutions, depthwise, deconvolution, fully connected and attention layers made none. They stay at 32 bits, which costs 0.3 MB.
+
+Every value of the output (text, confidence, boxes) compared with the full-size networks, `best`, every third development picture:
+
+| processor | pictures | lines | pictures with any difference |
+|---|---:|---:|---:|
+| Snapdragon 865 | 676 | 11,232 | 0 |
+| Dimensity 6100+ | 676 | 12,225 | 0 |
+| Snapdragon 845 | 676 | 11,514 | 0 |
+
+The final build of 31 December with the half-size networks (the new side-text reader included) was checked once more against the full-size run on Snapdragon 865: `best` 676 pictures, `fast` and `accurate`
+338 each, 22,040 lines, no difference in any value.
+
+Snapdragon 662 has no 16-bit arithmetic and uses the full 32 bits, so there the rounding shows: in `fast` the text differs on 25 of 144 pictures, in unsure lines and in both directions. The score of the 121
+pictures with ground truth in that list is the same (0.7678 and 0.7682, 95 % of the difference -0.0011 to +0.0021, 6 better, 5 worse).
+
+With the final build and the half-size networks, Snapdragon 662, `fast`, held-out sets against the build of 30 December with full-size networks: +0.0026 per picture (95 % +0.0016 to +0.0037), 117 of 766 pictures better, 43 worse,
+no set loses more than 0.0006. Alternating runs on 122 development pictures: median 1700 -> 1728 ms, mean 3298 -> 3357 ms; score -0.0010 (-0.0089 to +0.0063), 13 better, 11 worse.
+
+## Side-text reader with rows for the removed letters (31 Dec, `v6_small_rec_side_v3`)
+
+`v6_small_rec_side_v2` kept only Latin letters, digits and signs in its last layer. The removed letters no longer took part in the probabilities, so a sign of another script became a sure Latin letter.
+`tools/slice_sink.py` (with `tools/rec_features.cpp`) fits eight extra rows that stand in for them, from the full reader's own scores on 2,150 development crops; no text labels are used. On the held-out
+fifth of the crops the mean error of the removed letters' share falls from 0.0893 to 0.0108, and 94 % of the frames of other scripts are recognised as such (0.1 % false). `tools/slice_rec.py --sink` writes
+the rows into the pack; the engine reads them as a letter of another script. 588 + 8 classes, 12.3 MB.
+
+The pack is built from the blend of 50 % 3D training and 50 % original weights (30 % before). `best`, 969 pictures that ask this reader, Snapdragon 865 and Dimensity 6100+, against the pack in use:
+
+| blend | rendered 3D lettering | better / worse, all | sets below the limit |
+|---|---:|---:|---|
+| 30 % | -0.0031 | 3 / 3 | none |
+| **50 %** | +0.0266 (95 % +0.0042 to +0.0569) | 15 / 10 | none |
+| 70 % | +0.0148 (-0.0088 to +0.0461) | 17 / 20 | x_curved_totaltext -0.0075, script_pages_khmer -0.0069 |
+
+## Icons read as text (31 Dec, `--drop-icon-text 1`)
+
+The second reader of `best` and `accurate` read rows of icons as "f f f f" with high confidence. That was nearly the whole reason why `best` was worse than `fast` on app screenshots. The rule drops a row of one
+repeated letter, a lone small Latin letter, a lone sign, and a lone Chinese or Japanese letter on a page of at least four lines with hardly any others. On the saved results of 6,078 pictures: rico +0.0106 in `best`,
++0.0101 in `accurate`, +0.0046 in `fast`; the worst set of `best` loses 0.0004.
+
+## Smaller changes to the rules (31 Dec)
+
+* **Kurdish word list for spaces** (`--ckb-space-lex lex_ckb_v1`, now in all profiles): the spaces of Kurdish lines are checked against Kurdish words, as those of Arabic lines already were.
+* **Separators keep their spaces:** when the second reader has the same letters and lacks only spaces beside `· • - – — | > + → ★ ☆`, the first reading stays.
+* **Average of the page in `--keep-rule`:** computed a second time without the lines that fell below the limit in the first round.
+* **Reading order:** two columns with common baselines are read one after the other when both hold paragraphs; all columns are compared; a row is measured against its average.
+* **Language step in `best` and `accurate`:** looks at the text of the first reader too. Vietnamese was never found there, because the larger reader had already dropped its accents.
+* **Side text:** a line of another script only gives way to a reading with known words, whichever reader it came from.
+* **Persian, Urdu, Pashto and Sindhi digits, capital letters `İ ẞ Ÿ Ə Ș Ț`, embedded Chinese, Thai or Indian text in right-to-left lines:** corrected.
+
+## Everything of 31 December together
+
+6,078 development pictures shared by Snapdragon 865, Snapdragon 845 and Dimensity 6100+, word F1 per picture against the final build of 30 December, 95 % intervals over the source pictures:
+
+| pictures | `fast` | `best` | `accurate` |
+|---|---:|---:|---:|
+| all | +0.0019 (+0.0006 to +0.0033) | +0.0019 (+0.0006 to +0.0032) | +0.0017 (+0.0004 to +0.0028) |
+| screenshots | +0.0020 (+0.0011 to +0.0031) | +0.0029 (+0.0020 to +0.0039) | +0.0028 (+0.0019 to +0.0038) |
+| photos | +0.0010 (0 to +0.0019) | +0.0009 (-0.0006 to +0.0023) | +0.0006 (-0.0009 to +0.0020) |
+| documents, handwriting | +0.0005 (0 to +0.0012) | -0.0005 (-0.0017 to +0.0003) | -0.0002 (-0.0013 to +0.0006) |
+| script pages | 0 | 0 | 0 |
+| rendered side text | +0.0109 (-0.0018 to +0.0239) | +0.0096 (-0.0018 to +0.0216) | +0.0086 (-0.0027 to +0.0207) |
+| memes | +0.0001 (-0.0002 to +0.0006) | 0 | 0 |
+| better / worse | 267 / 93 | 234 / 79 | 229 / 80 |
+| sets below / above the limit of 0.002 | 0 / 4 | 0 / 4 | 0 / 3 |
+| app screens (rico) | 0.8839 -> 0.8905 | 0.8747 -> 0.8872 | 0.8744 -> 0.8860 |
+| screenshots (realdev) | 0.7403 -> 0.7431 | 0.7383 -> 0.7437 | 0.7383 -> 0.7434 |
+
+On app screens the distance between `best` and `fast` falls from 0.0092 to 0.0033; on realdev `best` is no longer behind.
+
+Speed, alternating runs on Snapdragon 865, 168 pictures, three runs each, fastest run per picture: `fast` mean 565 -> 572 ms (median 488 -> 475), `best` mean 764 -> 776 ms (median 639 -> 670).
+Repeated runs of the same build differ by about as much.
+
+Held-out sets, read once at the end (Snapdragon 865):
+
+| held-out set | `fast` | better / worse | `best` | better / worse | `accurate` | better / worse |
+|---|---:|---:|---:|---:|---:|---:|
+| real_bench300 (screens, 300) | 0.7461 -> 0.7484 | 42 / 2 | 0.7448 -> 0.7488 | 58 / 2 | 0.7449 -> 0.7492 | 64 / 1 |
+| real_cts200 (many scripts, 200) | 0.9304 -> 0.9313 | 25 / 6 | 0.9213 -> 0.9301 | 67 / 5 | 0.9205 -> 0.9308 | 69 / 5 |
+| web_51nb (Chinese pages, 62) | 0.6909 -> 0.6911 | 4 / 1 | 0.7283 -> 0.7286 | 4 / 0 | 0.7441 -> 0.7444 | 4 / 0 |
+| web_lang3 (web pages, many languages, 127) | 0.8459 -> 0.8461 | 8 / 2 | 0.8501 -> 0.8506 | 14 / 2 | 0.8523 -> 0.8528 | 15 / 2 |
+| web_ara_test (Arabic-script pages, 37) | 0.7625 -> 0.7628 | 2 / 0 | 0.7626 -> 0.7629 | 2 / 0 | 0.7626 -> 0.7629 | 2 / 0 |
+| scene_kurdish (photos, 40) | 0.4591 -> 0.4601 | 0 / 0 | 0.4727 -> 0.4737 | 2 / 0 | 0.4781 -> 0.4792 | 2 / 0 |
+| per picture, 766 | +0.0018 (+0.0012 to +0.0025) | 81 / 11 | +0.0048 (+0.0037 to +0.0059) | 147 / 9 | +0.0054 (+0.0042 to +0.0066) | 156 / 8 |
+
+## Release 2026.12.31 against 2026.12.27
+
+Both releases on the same phone. Held-out sets, Snapdragon 865:
+
+| held-out set | `fast` | better / worse | `best` | better / worse | `accurate` | better / worse |
+|---|---:|---:|---:|---:|---:|---:|
+| real_bench300 (screens, 300) | 0.7396 -> 0.7484 | 146 / 37 | 0.7391 -> 0.7488 | 138 / 32 | 0.7403 -> 0.7492 | 134 / 28 |
+| real_cts200 (many scripts, 200) | 0.9201 -> 0.9313 | 130 / 27 | 0.9144 -> 0.9301 | 138 / 19 | 0.9136 -> 0.9308 | 134 / 14 |
+| web_51nb (Chinese pages, 62) | 0.6802 -> 0.6911 | 34 / 19 | 0.7102 -> 0.7286 | 38 / 18 | 0.7394 -> 0.7444 | 27 / 19 |
+| web_lang3 (web pages, many languages, 127) | 0.8345 -> 0.8461 | 64 / 17 | 0.8400 -> 0.8506 | 61 / 22 | 0.8421 -> 0.8528 | 61 / 18 |
+| web_ara_test (Arabic-script pages, 37) | 0.7449 -> 0.7628 | 23 / 5 | 0.7447 -> 0.7629 | 23 / 5 | 0.7452 -> 0.7629 | 23 / 5 |
+| scene_kurdish (photos, 40) | 0.4447 -> 0.4601 | 12 / 1 | 0.4624 -> 0.4737 | 11 / 1 | 0.4632 -> 0.4792 | 10 / 0 |
+| per picture, 766 | +0.0118 (+0.0092 to +0.0148) | 409 / 106 | +0.0136 (+0.0108 to +0.0165) | 409 / 97 | +0.0131 (+0.0105 to +0.0159) | 389 / 84 |
+
+Development pictures (2,026 shared by Snapdragon 845 and Dimensity 6100+), word F1 per picture, 95 % intervals over pictures; no set loses more than 0.002:
+
+| pictures | `fast` | better / worse | `best` | better / worse |
+|---|---:|---:|---:|---:|
+| all | +0.0082 (+0.0057 to +0.0109) | 663 / 232 | +0.0059 (+0.0039 to +0.0083) | 555 / 245 |
+| screenshots | +0.0087 (+0.0054 to +0.0125) | 446 / 177 | +0.0063 (+0.0039 to +0.0086) | 384 / 164 |
+| photos | +0.0068 (+0.0031 to +0.0109) | 142 / 36 | +0.0044 (-0.0001 to +0.0086) | 100 / 46 |
+| documents, handwriting | +0.0076 (-0.0007 to +0.0153) | 18 / 4 | +0.0045 (+0.0009 to +0.0089) | 16 / 7 |
+| memes | +0.0100 (+0.0039 to +0.0165) | 42 / 12 | +0.0045 (+0.0005 to +0.0089) | 41 / 26 |
+| script pages | +0.0007 (+0.0001 to +0.0013) | 5 / 0 | +0.0017 (+0.0002 to +0.0040) | 7 / 0 |
+| rendered side text | +0.0241 (-0.0117 to +0.0602) | 10 / 3 | +0.0205 (-0.0009 to +0.0449) | 7 / 2 |
+
+Speed, 168 development pictures of all kinds, Snapdragon 865, order ABBA, the faster of two runs per picture: `fast` median 496 -> 494 ms, mean 570 -> 580 ms; `best` median 713 -> 662 ms, mean 798 -> 780 ms.

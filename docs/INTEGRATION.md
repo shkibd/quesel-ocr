@@ -1,9 +1,18 @@
 # Integrating quesel-ocr into an Android app
 
-State: 27 Dec 2026 (models release 2026.12.27). Drops keep the same API and profile files and only change models, flags and
-engine internals. New since 23 December (end of `docs/MODEL-CHANGES.md`): Latin text seen from the side, thick letters and
-words standing on their own mirror image are read again by a reader of their own (`v6_small_rec_side`); `best` and `accurate` read
-small wide pictures as photos; texture gives fewer invented words; labels at a slant stay in one piece. New on 23 December (`docs/MODEL-CHANGES.md`, sections 17-20): text in display fonts is read, not dropped
+State: 31 Dec 2026 (models release 2026.12.31). Drops keep the same API and profile files and only change models, flags and
+engine internals. New since release 2026.12.27 (end of `docs/MODEL-CHANGES.md`):
+- lines come in reading order: columns one after the other, right-to-left scripts from the right (`--reading-order 1` in the profiles);
+- icons and nonsense are no longer returned as text (`--drop-icon-text 1`, `--keep-rule 0.25`);
+- a read can leave out areas and can be cancelled (`RunControl`); the calling thread keeps its own processor cores after `init` and `run`;
+- new weights for the Cyrillic, Persian/Urdu/Pashto/Sindhi/Uyghur, second Latin and side-text readers, under new directory names (`cyrd_rec_v2`, `arx113_rec_v2`,
+  `latd_rec_v3`, `v6_small_rec_side_v3`; the old directories can be deleted);
+- the ncnn networks are stored at half size, with the same results on processors with 16-bit arithmetic;
+- `best` finds the language of Vietnamese pages again, and Kurdish pages use their own word list for spaces.
+
+`words` and `chars` of right-to-left lines run from left to right as on the picture, `text` is in reading order (see `quesel_ocr.h`).
+
+New on 23 December (`docs/MODEL-CHANGES.md`, sections 17-20): text in display fonts is read, not dropped
 ("ŁÓDŹ" in Impact), with two new script classifiers, a second Latin reader and a new Cyrillic reader; curved lines get a box;
 pages in Kurdish, Khmer, Lao and other scripts go to the right reader more often; characters of four bytes (emoji) come out as
 valid UTF-8. New on 22 December (`docs/MODEL-CHANGES.md`, "Full re-check"): a **crash fix that every
@@ -17,8 +26,10 @@ Devanagari pages, a new reader for Persian, Urdu, Pashto, Sindhi and Uyghur page
   Runs on the CPU with ncnn (fp16 on ARMv8.2+), Android arm64-v8a, API 28+.
 - `engine/profiles/{fast,best,accurate}.txt`: the tuned settings (section 4).
 - Model directories (section 5), downloadable from the GitHub release named in
-  `models/manifest.json`: 192 MB of zip archives for all three profiles (277 MB unpacked),
+  `models/manifest.json`: 125 MB of zip archives for all three profiles (200 MB unpacked),
   including 116 MB (unpacked) of Tesseract LSTM readers (17 scripts PaddleOCR does not cover, Devanagari pages, Vietnamese).
+  The ncnn networks are stored with 16-bit weights, half the size: the output is identical on processors with 16-bit arithmetic (nearly all since 2018)
+  and scores the same on Snapdragon 662, which has none. The sizes in section 5 are those of the 32-bit networks.
 - `docs/MODEL-CHANGES.md`: every change made to a model, with results.
 - `engine/README.md`: every option and the design notes behind it.
 
@@ -140,30 +151,30 @@ run as before. Run the probe with the hint on (the default): on the Tensor G4 it
 default layout, which is faster than pinning once the hint is on. CLI: `--perf-hint 0|1|2`,
 `--perf-hint-target-ms MS`, `--perf-hint-tick-ms MS`.
 
-Accuracy (word F1 per image, measured on the host, release 2026.12.27; set names are the maintainers'
-evaluation sets, not published; phone results are within about 0.005):
+Accuracy (word F1 per image, release 2026.12.31 on a Snapdragon 865; the tables of earlier releases were measured on a
+computer, which reads a few unsure lines differently; set names are the maintainers' evaluation sets, not published):
 
 | set | fast | best | accurate |
 |---|---:|---:|---:|
-| screenshots (realdev, 240) | 0.7333 | 0.7345 | 0.7345 |
-| app screens (rico, 134) | 0.8696 | 0.8662 | 0.8648 |
-| hard memes (meme_hard, 240, synthetic) | 0.9183 | 0.9318 | 0.9339 |
-| Chinese web pages (web_51nb, 62) | 0.6801 | 0.7102 | 0.7383 |
-| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8839 | 0.8842 | 0.8844 |
-| web pages, 28 languages (web_lang2, 56) | 0.8294 | 0.8294 | 0.8322 |
-| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7433 | 0.7425 | 0.7430 |
-| held-out screens (bench300) | 0.7380 | 0.7382 | 0.7395 |
-| held-out multi-script (cts200) | 0.9203 | 0.9144 | 0.9124 |
-| Latin street photos (scene_latin, 40) | 0.7281 | 0.7670 | 0.7693 |
-| Arabic scene photos | 0.6950 | 0.7069 | 0.6998 |
-| Japanese scene photos | 0.4937 | 0.5289 | 0.5332 |
-| Kurdish scene photos (scene_kurdish) | 0.4232 | 0.4828 | 0.4778 |
-| memes on phone screens (meme_scr, 120) | 0.9264 | 0.9430 | 0.9460 |
-| reshared posts, half size (190) | 0.5711 | 0.5954 | 0.5986 |
-| documents, forms, receipts (40) | 0.8201 | 0.8572 | 0.8610 |
-| English handwriting (40) | 0.6681 | 0.7335 | 0.7361 |
+| screenshots (realdev, 240) | 0.7431 | 0.7437 | 0.7434 |
+| app screens (rico, 134) | 0.8905 | 0.8872 | 0.8860 |
+| hard memes (meme_hard, 240, synthetic) | 0.9200 | 0.9336 | 0.9350 |
+| Chinese web pages (web_51nb, 62) | 0.6911 | 0.7286 | 0.7444 |
+| web pages, Cyrillic and Vietnamese (web_lang, 63) | 0.8890 | 0.8897 | 0.8904 |
+| web pages, 28 languages (web_lang2, 56) | 0.8351 | 0.8380 | 0.8396 |
+| web pages, Arabic-script languages (web_ara/test, 37, held out) | 0.7628 | 0.7629 | 0.7629 |
+| held-out screens (bench300) | 0.7484 | 0.7488 | 0.7492 |
+| held-out multi-script (cts200) | 0.9313 | 0.9301 | 0.9308 |
+| Latin street photos (scene_latin, 40) | 0.7385 | 0.7759 | 0.7762 |
+| Arabic scene photos | 0.6991 | 0.7195 | 0.7195 |
+| Japanese scene photos | 0.5038 | 0.5394 | 0.5441 |
+| Kurdish scene photos (scene_kurdish) | 0.4601 | 0.4737 | 0.4792 |
+| memes on phone screens (meme_scr, 120) | 0.9282 | 0.9465 | 0.9480 |
+| reshared posts, half size (190) | 0.5838 | 0.6079 | 0.6095 |
+| documents, forms, receipts (40) | 0.8231 | 0.8587 | 0.8627 |
+| English handwriting (40) | 0.6789 | 0.7273 | 0.7277 |
 
-Changes since the last release, set by set: `docs/MODEL-CHANGES.md` (end of the file; for the 23 December release section 20).
+Changes since the last release: `docs/MODEL-CHANGES.md` (last section; for the 23 December release section 20).
 
 Speed and memory per phone: section 6.
 
@@ -179,21 +190,21 @@ first time a page needs them, so the app can ship a core set and download the re
 | script_cls_v5, script_cls_v6 | 0.7 | always (script of each line; replace script_cls_v2 and v4) | ours, trained on Tatoeba text (CC BY 2.0 FR) and HPLT words (CC0) rendered with OFL and Apache-2.0 fonts over Open Images photos (CC BY 2.0) |
 | textline_ori_x025 | 0.9 | best, accurate | Apache-2.0 (PaddleOCR) |
 | v6_small_rec_fg | 20.2 | Japanese kana pages; re-reads in best/accurate | Apache-2.0, graph changed |
-| v6_small_rec_side | 20.2 | text seen from the side (all profiles; loaded when a picture has such a line) | ours, 30 % blend of a fine-tune of PaddleOCR `PP-OCRv6_small_rec` (Apache-2.0) with the original, on rendered 3D lettering, Tatoeba text (CC BY 2.0 FR), OFL and Apache-2.0 fonts, Poly Haven surroundings (CC0), Open Images photos (CC BY 2.0) |
+| v6_small_rec_side_v3 | 11.7 | text seen from the side (all profiles; loaded when a picture has such a line) | ours, 50 % blend of a fine-tune of PaddleOCR `PP-OCRv6_small_rec` (Apache-2.0) with the original, on rendered 3D lettering, Tatoeba text (CC BY 2.0 FR), OFL and Apache-2.0 fonts, Poly Haven surroundings (CC0), Open Images photos (CC BY 2.0) |
 | v5_packs_ip/ocr-latin | 7.6 | accented Latin languages | Apache-2.0, graph changed |
 | v5_packs_ip/ocr-{arabic,devanagari,greek,thai} | 7.4-7.6 each | that script | Apache-2.0, graph changed |
-| cyrd_rec | 7.7 | Cyrillic (all languages; replaces cyrillic_all_rec) | ours, fine-tuned from PaddleOCR `cyrillic_PP-OCRv5_mobile_rec` (Apache-2.0) on HPLT words (CC0), OFL and Apache-2.0 fonts, Open Images photos (CC BY 2.0) |
-| latd_rec | 7.7 | second reading of unsure Latin lines: accented capitals and display fonts (all profiles; optional) | ours, fine-tuned from PaddleOCR `latin_PP-OCRv5_mobile_rec` (Apache-2.0), same data |
+| cyrd_rec_v2 | 7.7 | Cyrillic (all languages; replaces cyrillic_all_rec; weights renewed on 28 Dec) | ours, fine-tuned from PaddleOCR `cyrillic_PP-OCRv5_mobile_rec` (Apache-2.0) on HPLT words (CC0), OFL and Apache-2.0 fonts, Open Images photos (CC BY 2.0) |
+| latd_rec_v3 | 7.7 | second reading of unsure Latin lines: accented capitals and display fonts (all profiles; optional; weights renewed on 29 Dec) | ours, fine-tuned from PaddleOCR `latin_PP-OCRv5_mobile_rec` (Apache-2.0), same data |
 | lang_route_v3 | 0.04 | page language (all profiles; optional) | ours, word lists from Tatoeba (CC BY 2.0 FR) and Wikipedia word counts |
 | tess_vie | 0.5 | Vietnamese pages | Apache-2.0 (tessdata_fast) |
 | tess_devanagari | 18 | Devanagari web pages and screens (photos use v5_packs_ip/ocr-devanagari) | Apache-2.0 (tessdata_fast) |
 | v5_packs_ip/ocr-korean | 12.8 | Korean | Apache-2.0, graph changed |
 | ckb28_rec | 7.6 | Sorani Kurdish pages; the numbers in Arabic-script lines | ours, fine-tuned from PaddleOCR Arabic on Wikipedia text (CC BY-SA 4.0) and OFL fonts |
-| arx113_rec | 7.6 | Persian, Urdu (Nastaliq too), Punjabi, Pashto, Sindhi and Uyghur pages | ours, fine-tuned from PaddleOCR Arabic on Wikipedia text (CC BY-SA 4.0) and OFL fonts |
+| arx113_rec_v2 | 7.6 | Persian, Urdu (Nastaliq too), Punjabi, Pashto, Sindhi and Uyghur pages (weights renewed on 29 Dec) | ours, fine-tuned from PaddleOCR Arabic on Wikipedia text (CC BY-SA 4.0) and OFL fonts |
 | v6_small_det_fg | 9.4 | best, accurate: photos and pictures inside screenshots | Apache-2.0, graph changed |
 | lex_ar_v1 | 3.6 | Arabic word spacing (all profiles; optional: without it the corrector uses the image evidence only, and each result lists it in `missing_models`) | ours, word/bigram counts from HPLT 2.0 cleaned Arabic (CC0 1.0) |
-| word_table_v1 | 6.3 | corrects dropped spaces and nearly read words in Latin, Cyrillic, Greek and Arabic letters (all profiles; optional: without it the lines stay as read, and each result lists it in `missing_models`) | ours, word counts of 58 languages from HPLT 2.0 cleaned (CC0 1.0) |
-| lex_ckb_v1 | 1.9 | Kurdish page decision (all profiles; optional like lex_ar_v1: without it only the Kurdish-letter rule decides, and each result lists it in `missing_models`) | ours, word/bigram counts from HPLT 2.0 cleaned Sorani (CC0 1.0) |
+| lex_ckb_v1 | 1.9 | Kurdish page decision and word spacing (all profiles; optional like lex_ar_v1: without it only the Kurdish-letter rule decides and the spaces stay as the image shows them, and each result lists it in `missing_models`) | ours, word/bigram counts from HPLT 2.0 cleaned Sorani (CC0 1.0) |
+| word_table_v1 | 6.3 | corrects dropped spaces and nearly read words in Latin, Cyrillic, Greek and Arabic letters (all profiles; optional: without it the lines stay as read and `--keep-rule` does nothing, and each result lists it in `missing_models`) | ours, word counts of 58 languages from HPLT 2.0 cleaned (CC0 1.0) |
 | tess/<script> (8) | 50 total | Armenian, Bengali, Georgian, Hebrew, Myanmar, Oriya, Tamil, Tibetan | Apache-2.0 (tessdata_fast) |
 | tess_int/<script> (9) | 47 total | Ethiopic, Gujarati, Gurmukhi, Kannada, Khmer, Lao, Malayalam, Sinhala, Telugu | Apache-2.0 (tessdata_best with integer weights; Khmer: tessdata_fast) |
 
@@ -212,10 +223,15 @@ scripts/fetch_models.py --repo shkibd/quesel-ocr --profile best --out models
 ```
 
 A typical app flow: download the required archives (detector, base reader, script classifier,
-about 6 MB) before the first read, start the engine, and fetch the rest in the background or
+about 3 MB) before the first read, start the engine, and fetch the rest in the background or
 when `ImageResult::missing_models` names a directory, then call `init()` again.
 
 ## 6. Speed and memory per phone
+
+**Release 2026.12.31 against 2026.12.27**
+
+The same speed. 168 pictures of all kinds, Snapdragon 865, order ABBA, the faster of two runs per picture: `fast` median 496 -> 494 ms, mean 570 -> 580 ms;
+`best` median 713 -> 662 ms, mean 798 -> 780 ms. Tensor G4 and Exynos phones have not been measured with this version.
 
 **Release 2026.12.27 against 2026.12.23**: four changes, each measured on its own. Tensor G4 and Exynos phones have not been measured with this version.
 
@@ -352,7 +368,7 @@ and CJK stays near the screenshot numbers.
 
 ## 7. Known limits
 
-- Handwritten Ukrainian (0.14), Japanese scene photos (0.53), curved or stylised Latin (0.64) and Arabic scene photos (0.70) are the weakest sets.
+- Handwritten Ukrainian (0.17), Japanese scene photos (0.54), curved or stylised Latin (0.64) and Arabic scene photos (0.72) are the weakest sets (`best`).
 - Single digits that stand alone (line numbers, row numbers) often get no box, more so in `best` than in `fast`.
 - Line ends on round objects, Cyrillic handwriting and lines with two scripts lose letters.
 - On a Snapdragon 845 phone the best profile's median on screenshots is about 350 ms; fast is about 190 ms.

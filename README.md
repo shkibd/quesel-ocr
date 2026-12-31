@@ -12,7 +12,7 @@ photos and memes.
   Tamil, Telugu, Tibetan), Vietnamese and Devanagari pages.
 - Three tuned profiles: `fast` (weak phones, live capture), `best` (default), `accurate`
   (explicit "read harder").
-- Models are downloaded on demand from this repository's GitHub releases; only about 6 MB
+- Models are downloaded on demand from this repository's GitHub releases; only about 3 MB
   is needed before the first read.
 - Measured on phones with a Snapdragon 662 (4 GB RAM), 845 (8 GB) and 865 (12 GB), Dimensity 6100+,
   Exynos 850 and Tensor G4 (8 GB); screenshot medians from 111 ms (SD865, fast) to 1.4 s (SD662, best).
