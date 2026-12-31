@@ -41,6 +41,18 @@ int main() {
     CHECK(r.pick({"Сам нисам", "ВЕОМА", "hello world"}, both, 3, 0.08) == 1);
     CHECK(r.has_script_word(1, "a да"));
     CHECK(!r.has_script_word(1, "hello"));
+    // Capitals of every alphabet the tables hold are the same words as small letters.
+    CHECK(r.has_script_word(1, "ДА") == r.has_script_word(1, "да"));
+    {
+        const std::string d2 = dir + "/2";
+        std::filesystem::create_directories(d2);
+        std::ofstream(d2 + "/table.txt") << "fold șs țt ăa əa ıi\nlang ron latin șț\nw si ti ca\nlang aze latin ə\nw va istanbul al\n";
+        quesel_ocr::LangRoute q;
+        CHECK(q.load(d2, &err));
+        CHECK(q.pick({"ȘI ȚI CĂ", "ȘI ȚI"}, {"ron", "aze"}, 3, 0.08) == 0);
+        CHECK(q.pick({"və əl", "Və"}, {"ron", "aze"}, 3, 0.08) == 1);
+        CHECK(q.pick({"VƏ ƏL", "İSTANBUL VƏ"}, {"ron", "aze"}, 3, 0.08) == 1);
+    }
 
     // "Viêt Nam x1": the first word gets its letter, the others stay.
     quesel_ocr::RecOutcome base = line({"V", "i", "ê", "t", " ", "N", "a", "m", " ", "x", "1"});

@@ -1,9 +1,14 @@
 // Tests for the library option API (parse_options, load_profile) and the raw
 // pixel entry point (Engine::run_pixels).
 
+#if defined(__linux__)
+#include <sched.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -470,6 +475,49 @@ void test_run_pixels() {
     CHECK(err.empty());
     CHECK(same_result(ref, pix_bgr));
 
+    // Areas to skip: the first line goes, the rest is read as before.
+    if (ref.lines.size() >= 2) {
+        quesel_ocr::RunControl c;
+        quesel_ocr::RunControl::Area a{1e9f, 1e9f, -1e9f, -1e9f};
+        for (const auto& p : ref.lines[0].points) {
+            a.x0 = std::min(a.x0, p.x - 2.f), a.y0 = std::min(a.y0, p.y - 2.f);
+            a.x1 = std::max(a.x1, p.x + 2.f), a.y1 = std::max(a.y1, p.y + 2.f);
+        }
+        c.skip_areas.push_back(a);
+        quesel_ocr::ImageResult part;
+        err = engine.run_pixels(bgr.data, bgr.cols, bgr.rows, static_cast<int>(bgr.step), quesel_ocr::PixelFormat::BGR888, c, &part);
+        CHECK(err.empty());
+        CHECK(part.skipped_lines >= 1);
+        CHECK(!part.lines.empty() && part.lines.size() < ref.lines.size());
+        c.skip_areas = {{0.f, 0.f, static_cast<float>(bgr.cols), static_cast<float>(bgr.rows)}};
+        err = engine.run(bgr, c, &part);
+        CHECK(err.empty());
+        CHECK(part.lines.empty());
+    }
+    // Cancel: at every point where the run asks, it ends with the error and an empty result, and the
+    // next run is complete again.
+    int asked = 0, stops = 0;
+    {
+        quesel_ocr::RunControl c;
+        std::atomic<int> n{0};
+        c.cancelled = [&] { ++n; return false; };
+        quesel_ocr::ImageResult full;
+        CHECK(engine.run(bgr, c, &full).empty());
+        CHECK(same_result(ref, full));
+        asked = n;
+        CHECK(asked >= 3);
+        for (int k = 1; k <= asked; k += std::max(1, asked / 6)) {
+            n = 0;
+            c.cancelled = [&, k] { return ++n >= k; };
+            quesel_ocr::ImageResult part;
+            stops += engine.run(bgr, c, &part) == quesel_ocr::Engine::kCancelled && part.lines.empty();
+            quesel_ocr::ImageResult next;
+            CHECK(engine.run(bgr, &next).empty());
+            CHECK(same_result(ref, next));
+        }
+        CHECK(stops >= 3);
+    }
+
     // The conversion time belongs to decode_ms.
     CHECK(pix_bgr.stages.decode_ms >= 0.0);
 }
@@ -588,6 +636,84 @@ void test_probe_layout() {
     CHECK(std::fabs(opts.min_conf - 0.8f) < 1e-6f);  // non-layout options unchanged
 }
 
+// A stopped run must leave nothing behind, the lines of a skipped area are not returned, and the
+// thread that calls the engine keeps its processor cores.
+void test_run_control() {
+    const std::filesystem::path root = find_repo_root();
+    const std::filesystem::path page = root / "engine" / "tests" / "routing" / "mixed.png";
+    std::error_code ec;
+    if (root.empty() || !std::filesystem::is_regular_file(page, ec) ||
+        !std::filesystem::is_directory(root / "models" / "script_cls_v6", ec)) {
+        std::printf("SKIP run_control: page or models not found\n");
+        return;
+    }
+    const cv::Mat bgr = cv::imread(page.string(), cv::IMREAD_COLOR);
+    quesel_ocr::Options opts;
+    quesel_ocr::TessOptions tess;
+    std::string err = quesel_ocr::load_profile((root / "engine" / "profiles" / "best.txt").string(),
+                                          (root / "models").string(), &opts, &tess);
+    CHECK(err.empty());
+    opts.threads = 2;
+    opts.rec_workers = 2;
+    opts.big_cores = true;
+#if defined(__linux__)
+    cpu_set_t before, after;
+    CHECK(sched_getaffinity(0, sizeof(before), &before) == 0);
+    const auto same_cores = [&] {
+        return sched_getaffinity(0, sizeof(after), &after) == 0 && CPU_EQUAL(&before, &after);
+    };
+#else
+    const auto same_cores = [] { return true; };
+#endif
+    quesel_ocr::Engine engine;
+    err = engine.init(opts);
+    CHECK(err.empty());
+    CHECK(same_cores());
+    if (!err.empty()) return;
+    const auto texts = [](const quesel_ocr::ImageResult& r) {
+        std::vector<std::string> t;
+        for (const quesel_ocr::TextLine& l : r.lines) t.push_back(l.text);
+        return t;
+    };
+    CHECK(!engine.run(bgr, nullptr).empty());
+    // Stopped at different points of the first runs, when no optional reader is loaded yet.
+    int asked = 0;
+    for (const int stop : {1, 3, 6, 10, 16, 25}) {
+        std::atomic<int> n{0};
+        quesel_ocr::RunControl c;
+        c.cancelled = [&] { return ++n >= stop; };
+        quesel_ocr::ImageResult r;
+        err = engine.run(bgr, c, &r);
+        CHECK(err == quesel_ocr::Engine::kCancelled || n < stop);
+        CHECK(r.missing_models.empty());
+        asked += err == quesel_ocr::Engine::kCancelled;
+    }
+    CHECK(asked >= 4);
+    quesel_ocr::ImageResult full;
+    CHECK(engine.run(bgr, &full).empty());
+    CHECK(full.missing_models.empty());
+    CHECK(same_cores());
+    quesel_ocr::Engine fresh;
+    quesel_ocr::ImageResult ref;
+    CHECK(fresh.init(opts).empty());
+    CHECK(fresh.run(bgr, &ref).empty());
+    CHECK(texts(ref).size() >= 6);
+    CHECK(texts(full) == texts(ref));
+    // One line of the page skipped: it is gone, the others stay.
+    const quesel_ocr::TextLine* line = nullptr;
+    for (const quesel_ocr::TextLine& l : ref.lines)
+        if (l.text == "Continue in English") line = &l;
+    CHECK(line != nullptr);
+    if (!line) return;
+    quesel_ocr::RunControl c;
+    c.skip_areas.push_back({line->points[0].x - 9, line->points[0].y - 9, line->points[2].x + 9, line->points[2].y + 9});
+    quesel_ocr::ImageResult less;
+    CHECK(fresh.run(bgr, c, &less).empty());
+    std::vector<std::string> want = texts(ref);
+    want.erase(std::remove(want.begin(), want.end(), line->text), want.end());
+    CHECK(texts(less) == want);
+}
+
 }  // namespace
 
 int main() {
@@ -596,6 +722,7 @@ int main() {
     test_run_pixels();
     test_missing_reader();
     test_probe_layout();
+    test_run_control();
     if (failures == 0) {
         std::printf("test_options: all checks passed\n");
         return 0;

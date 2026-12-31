@@ -35,7 +35,6 @@ void usage(FILE* f) {
         "                 [--rec-workers N] [--fp16 0|1] [--vulkan-det 0|1]\n"
         "                 [--vulkan-rec 0|1] [--big-cores 0|1] [--omp-blocktime N]\n"
         "                 [--rec-omp-blocktime N]\n"
-        "                 [--cls-pool -1|0|1|2] [--sched new|legacy]\n"
         "                 [--warmup W] [--repeats R] [--gap-ms MS]\n"
         "                 [--script-cls DIR] [--rec-<script> DIR ...]\n"
         "                 [--rec-ckb DIR] [--ckb-min-lines N] [--ascii-digits 0|1]\n"
@@ -80,6 +79,7 @@ void usage(FILE* f) {
         "                 [--split-space-cap F] [--split-letter-med F] [--split-letter-mult F]\n"
         "                 [--det-curved 0|1] [--det-curved-ratio F]\n"
         "                 [--det-curved-dual 0|1] [--det-curved-rescue F] [--det-curved-bend F]\n"
+        "                 [--det-digits N] [--cascade-span S] [--reading-order 0|1]\n"
         "                 [--word-table DIR] [--word-fix-weight F] [--word-fix-margin F]\n"
         "                 [--min-conf-words F] [--word-sure F]\n"
         "                 [--script-check F] [--script-check-weight F] [--line-route F] [--line-route-keep F]\n"
@@ -87,7 +87,7 @@ void usage(FILE* f) {
         "                 [--latin-check-lines N] [--revive-agree 0|1]\n"
         "                 [--revive-turned F]\n"
         "                 [--side-text F] [--side-rec DIR] [--side-mirror F] [--side-min-height F] [--side-lines N]\n"
-        "                 [--min-conf-alphabet F] [--join-tilted F]\n"
+        "                 [--min-conf-alphabet F] [--drop-icon-text 0|1] [--join-tilted F]\n"
         "                 [--det-backend ncnn|mnn] [--det-mnn FILE]\n"
         "                 [--mnn-forward cpu|opencl|vulkan] [--mnn-precision low|normal|high]\n"
         "                 [--mnn-cache FILE] [--mnn-tune none|fast|normal|wide] [--mnn-buckets 0|1]\n"
@@ -374,7 +374,7 @@ int main(int argc, char** argv) {
     size_t written = 0;
     for (size_t n = 0; n < files.size(); ++n) {
         const std::string& path = files[n];
-        if (std::getenv("QUESEL_OCR_DEBUG_SIDE")) std::fprintf(stderr, "picture %s\n", path.c_str());
+        if (std::getenv("QUESEL_OCR_DEBUG_SIDE") || std::getenv("QUESEL_OCR_DEBUG_READERS")) std::fprintf(stderr, "picture %s\n", path.c_str());
         const auto td0 = quesel_ocr::Clock::now();
         cv::Mat img = cv::imread(path, cv::IMREAD_COLOR);
         const auto td1 = quesel_ocr::Clock::now();

@@ -7,6 +7,8 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "cv_compat.h"
+
 namespace quesel_ocr {
 
 namespace {
@@ -206,7 +208,7 @@ void put_band(cv::Mat* row, const cv::Mat& upright, int y0, int y1, int x, int w
     }
     cv::Mat band = upright.rowRange(y0, y1);
     cv::Mat scaled;
-    cv::resize(band, scaled, cv::Size(w, bh), 0, 0, cv::INTER_AREA);
+    resize_u8(band, scaled, cv::Size(w, bh), cv::INTER_AREA);
     scaled.copyTo(dst);
 }
 

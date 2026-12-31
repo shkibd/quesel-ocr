@@ -35,6 +35,9 @@ public:
     // Does the text hold a word (two letters or more) of the language's script?
     bool has_script_word(int lang, const std::string& text) const;
 
+    // How far two readings are apart in letters, accents and spaces aside (0 = same, 1 = nothing in common).
+    double distance(const std::string& a, const std::string& b) const;
+
     // Second reading `alt` of a line read as `base`: words are aligned, and a
     // word of `alt` replaces its counterpart when both agree after folding or
     // when it holds a letter the fast reader lacks and is similar enough.

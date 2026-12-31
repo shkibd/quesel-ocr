@@ -42,7 +42,7 @@
 --rec-latin v5_packs_ip/ocr-latin
 --rec-kana v6_small_rec_fg
 --rec-hangul v5_packs_ip/ocr-korean
---rec-cyrillic cyrd_rec
+--rec-cyrillic cyrd_rec_v2
 # digits, signs and icons: the base reader (the Cyrillic reader writes Latin letters as look-alikes)
 --rec-other_symbol v6_tiny_rec_fg
 --rec-arabic v5_packs_ip/ocr-arabic
@@ -70,7 +70,7 @@
 --rec-tibetan tess/tibetan
 --rec-ckb ckb28_rec
 # pages in Persian, Urdu, Punjabi, Pashto, Sindhi and Uyghur (not photos of Arabic signs)
---rec-arabic-ext arx113_rec
+--rec-arabic-ext arx113_rec_v2
 # numbers in Arabic-script lines are read by the Kurdish reader, which knows all three digit series
 --rec-arabic-numbers ckb28_rec
 # Kurdish page rule from the word tables (ckb40): a page whose Arabic-reader words
@@ -109,13 +109,16 @@
 --cascade-routed 1
 --cascade-revive-conf 0.95
 --cascade-gate any
---cascade-minp-below 0.5752380
+# lowest letter probability and margin at the peak of each letter, not at its first frame
+# (docs/MODEL-CHANGES.md, "Second readings of best at the peak of each letter")
+--gate-signal-frame peak
+--cascade-minp-below 0.73
 # no second reading of lines made of common words whose characters are all sure
 --word-sure 0.5
 --tta-below 0.9
 --tta-variants rot180
 --tta-gate margin
---tta-gate-below 0.2376585
+--tta-gate-below 0.4
 --tta-orient textline_ori_x025
 
 # post-processing
@@ -139,7 +142,7 @@
 --line-route 0.65
 # unsure Latin lines, and accented capitals of display fonts
 --latin-check 0.9
---latin-check-rec latd_rec
+--latin-check-rec latd_rec_v3
 --latin-check-lines 12
 # an unsure line stays when two readers gave the same letters
 --revive-agree 1
@@ -158,7 +161,7 @@
 # text seen from the side, thick letters, words on their own mirror image
 # (docs/MODEL-CHANGES.md, "Text seen from the side and mirror images")
 --side-text 0.95
---side-rec v6_small_rec_side
+--side-rec v6_small_rec_side_v3
 
 # curved lines: scored inside their outline, read along a smooth centreline
 --det-curved 1
@@ -171,3 +174,16 @@
 --ar-space-fix 1
 --ar-space-lex lex_ar_v1
 --ar-space-lex-margin 2.5
+# Kurdish pages use their own word list for the spaces
+--ckb-space-lex lex_ckb_v1
+
+# screenshots: no empty columns behind the line for the base reader (docs/MODEL-CHANGES.md, "Changes of 29 and 30 December")
+--rec-tight 1
+
+# nonsense lines: chance to be right below a quarter of the page's average (docs/MODEL-CHANGES.md, "Which lines to keep")
+--keep-rule 0.25
+# icons read as text: "f f f f", a lone small letter or sign (docs/MODEL-CHANGES.md, "Changes of 31 December")
+--drop-icon-text 1
+
+# lines in reading order: columns one after the other, right-to-left scripts from the right
+--reading-order 1

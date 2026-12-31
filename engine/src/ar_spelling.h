@@ -102,7 +102,8 @@ inline bool persian_letters_page(const std::vector<std::string>& texts) {
     for (const std::string& t : texts)
         for (size_t i = 0; i < t.size();) {
             const uint32_t c = utf8_next_cp(t, &i);
-            fa += c == 0x6CC || c == 0x6A9 || c == 0x67E || c == 0x686 || c == 0x698 || c == 0x6AF;
+            fa += c == 0x6CC || c == 0x6A9 || c == 0x67E || c == 0x686 || c == 0x698 || c == 0x6AF ||
+                  c == 0x679 || c == 0x688 || c == 0x691 || c == 0x6BA || c == 0x6D2 || c == 0x6C1 || c == 0x6BE;  // Urdu
             ar += c == 0x64A || c == 0x649 || c == 0x629;
         }
     return fa >= 3 && fa > 2 * ar;

@@ -112,7 +112,8 @@ bool tid_alive(int32_t tid) {
 const std::vector<int32_t>& omp_team(int n) {
     thread_local std::vector<int32_t> team;
     thread_local int team_n = 0;
-    if (team_n == n) return team;
+    // The OpenMP runtime may have replaced threads that were idle for long.
+    if (team_n == n && std::all_of(team.begin(), team.end(), tid_alive)) return team;
     team.clear();
     team_n = n;
 #ifdef _OPENMP
@@ -191,6 +192,7 @@ std::string PerfHint::begin(int mode, int64_t target_ns, int omp_threads, int ti
         return "perf hint: API not available";
     }
     std::vector<int32_t> tids = engine_tids(omp_threads);
+    std::unique_lock<std::mutex> session(tick_m_);  // the tick thread uses the session too
     if (!session_) {
         void* mgr = a.get_manager();
         if (!mgr) {
@@ -224,12 +226,12 @@ std::string PerfHint::begin(int mode, int64_t target_ns, int omp_threads, int ti
         else if (a.notify_increase) a.notify_increase(session_, true, false, "ocr");
     }
     if (tick_ms > 0) {
-        std::lock_guard<std::mutex> lk(tick_m_);
         tick_ms_ = tick_ms;
         last_report_ns_ = now_ns();
         running_ = true;
         if (!tick_thread_.joinable()) tick_thread_ = std::thread(&PerfHint::tick_main, this);
     }
+    session.unlock();
     tick_cv_.notify_all();
     return "";
 #else

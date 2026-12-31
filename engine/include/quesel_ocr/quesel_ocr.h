@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -47,7 +48,11 @@ struct TextLine {
     // with --line-debug 1).
     float min_prob = 0.f;
     float min_margin = 0.f;
+    // From left to right on the picture, also in Arabic and Hebrew lines (`text` is in reading
+    // order there, so the first word of `text` is the last one here).
     std::vector<Word> words;
+    // As the reader wrote them: the spelling steps at the end of a page (look-alike letters, digits
+    // of one series) change `text` and `words` only.
     std::vector<Char> chars;
 };
 
@@ -99,6 +104,7 @@ struct ImageResult {
     int words_fixed = 0;
     int side_lines = 0;    // lines read again from a straightened view (--side-text)
     int side_mirrors = 0;  // mirror images of a line dropped
+    int skipped_lines = 0; // lines left out because of RunControl::skip_areas
     // Optional model directories this image wanted but could not use (missing
     // directory/files, load or Tesseract init failure).  The engine ran as if
     // the corresponding option were not set; an app can download these and
@@ -122,19 +128,10 @@ struct Options {
     // (--cascade-threads N) want a different spin setting from the detector;
     // the detector, classifiers and orientation net always use omp_blocktime.
     int rec_omp_blocktime = -1;
-    // How the per-line classifiers (script, new-script, orientation) run over a page:
-    // -1 default (= 0), 0 serial on the calling thread, 1 persistent std::thread pool,
-    // 2 OpenMP team (reuses the detector's warm OpenMP threads; pool when built without
-    // OpenMP).  On the Snapdragon 845 serial was fastest on realdev (cls 17 ms vs 26-27 ms: the
-    // parallel workers land on little cores); only 150+-line pages gain (46 -> 33 ms).
-    int cls_pool = -1;
-    // --sched legacy: old per-reader RecPool stages (one pool per reader dir).
-    // Default (false) uses the shared RecScheduler with per-line chains.
-    bool sched_legacy = false;
     bool fp16 = false;                   // ncnn fp16 storage/arithmetic/packed
     bool vulkan_det = false;             // Android build only (NCNN_VULKAN)
     bool vulkan_rec = false;             // Android build only (NCNN_VULKAN)
-    bool big_cores = false;              // ncnn::set_cpu_powersave(2) vs 0
+    bool big_cores = false;              // detector and calling thread on the big cores only
     int limit_side_len = 0;              // 0 = take from det cfg.txt
     std::string limit_type;              // empty = take from det cfg.txt
     // Multi-script mode (optional). script_cls_dir points at the ncnn script
@@ -186,8 +183,7 @@ struct Options {
     // as page evidence for a new-script class (script_cls_new) nor moves to one (0 = off).
     // The new-script classifier calls small Latin web text Malayalam/Georgian at 0.5-0.7;
     // the page then leaves the base fast path and every line goes to a v5 or Tesseract reader
-    // (4.8 s on a Snapdragon 662 for a 19-line page the base reader read at 0.98). Only the
-    // default scheduler path applies it (sched_legacy reads the base lines later).
+    // (4.8 s on a Snapdragon 662 for a 19-line page the base reader read at 0.98).
     double new_script_base_veto = 0.0;
     // Page-level script prior: when confident long lines (width >= 2*height
     // and >= 64 px, top-1 script probability >= 0.8) of the page are
@@ -232,7 +228,7 @@ struct Options {
     // Arabic-script orthographic variants: when the page uses Persian/Kurdish-only
     // letters (peh, tcheh, jeh, gaf, veh, oe, yeh-with-small-v, ae, lam/reh-with-v,
     // noon-with-v), also map Arabic YEH (U+064A) and ALEF MAKSURA (U+0649) to Farsi
-    // YEH (U+06CC) and Arabic HEH (U+0647) to AE (U+06D5) on that page. General
+    // YEH (U+06CC) and, on Kurdish pages, Arabic HEH (U+0647) to AE (U+06D5). General
     // code-point rule, no word list. Off by default (Arabic-script GT usually keeps
     // Arabic forms).
     bool arabic_variant_norm = false;
@@ -409,6 +405,9 @@ struct Options {
     // The same for lines in Latin or Cyrillic letters or digits only, whose readers share the scale of the
     // base reader; 0.1 more for lines of one word. Known words keep a line. 0 = off.
     double min_conf_alphabet = 0.0;
+    // Drop lines that are icons read as text: one letter over and over ("f f f f"), a lone small
+    // Latin letter or sign, a lone Chinese letter on a page without Chinese.
+    bool icon_text = false;
     // Neighbouring boxes on one line that runs at a slant are joined when the gap is under this share of
     // their height ("15" and "°C" under a chart). 0 = off.
     double join_tilted = 0.0;
@@ -585,6 +584,9 @@ struct Options {
     // det_screen_blocks thousand detector pixels together.
     int det_screen_ink = 0;
     double det_ink_ratio = 2.0;
+    // A region where the page pass gave no pixel at least this text probability is not looked at again
+    // (--screen-ink-prob, 0 = every region).
+    double det_ink_prob = 0.0;
     double det_block_max_ratio = 2.0;
     double det_block_gain = 1.4;
     // Detect picture blocks with the photo detector (det_photo_dir) when it is loaded; a
@@ -673,6 +675,24 @@ struct Options {
     // mostly background is kept when the mean probability inside its outline is at least P, and is
     // read unwarped. 0 = off. Works without det_curved; other boxes do not change.
     double det_curved_rescue = 0.0;
+    // --det-digits N: up to N small shapes per picture that the detector found but dropped (too thin, or
+    // too unsure) are read when they stand level with a text line or one under another in a column
+    // (line numbers, list numbers, table cells). Kept only when read surely as one to three digits.
+    // 0 = off.
+    int det_digits = 0;
+    // --cascade-span S: when the unsure words of a line cover at most the share S of it, the second
+    // reader (--cascade-rec) reads only the stretch from the first to the last of them, not the
+    // whole line. 0 = always the whole line.
+    double cascade_span = 0.0;
+    // --rec-tight 1: on screenshots, readers without attention layers (the base reader v6 tiny) get
+    // the line without empty columns behind it; its width is rounded to 8 pixels instead.
+    bool rec_tight = false;
+    // --keep-rule S: a line whose chance to be right (all its signals together, keep_rule.h) is below S
+    // times the average of its page is dropped as nonsense. Needs --word-table. 0 = off.
+    double keep_rule = 0.0;
+    // --reading-order 1: the lines are returned in reading order, column by column where the page has
+    // columns of running text (reading_order.h). 0 = order of the detector: rows of 10 pixels.
+    bool reading_order = false;
     // --line-debug 1: add the per-line min_prob/min_margin gate signals to the
     // JSONL line records (default output unchanged).
     bool line_debug = false;
@@ -796,6 +816,20 @@ enum class PixelFormat {
     BGR888,
 };
 
+// What one run may leave out, and when it stops.
+struct RunControl {
+    struct Area {
+        float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;  // image pixels
+    };
+    // Detected lines that lie mostly (more than 60 % of their box) inside one of these areas are not
+    // read and not returned, for text the app knows already. Decisions about the whole page (its
+    // language, for example) then rest on the other lines.
+    std::vector<Area> skip_areas;
+    // Asked between the stages and before each line, from several threads at once: true ends the run
+    // soon with the error Engine::kCancelled. It must be quick and must not call the engine.
+    std::function<bool()> cancelled;
+};
+
 class Engine {
 public:
     Engine();
@@ -814,12 +848,19 @@ public:
     // *result (stage times included, decode_ms left at 0).
     std::string run(const cv::Mat& bgr, ImageResult* result);
 
+    // The same with areas to skip and a way to stop. After "cancelled" the engine is ready for the
+    // next picture and *result is empty.
+    static constexpr const char* kCancelled = "cancelled";
+    std::string run(const cv::Mat& bgr, const RunControl& control, ImageResult* result);
+
     // Runs one raw 8-bit image.  Converts data to the BGR cv::Mat that run()
     // takes (fmt gives the byte order, stride_bytes is the row stride); the
     // conversion time is added to result->stages.decode_ms.  Same result as
     // run() on the converted image.  On success returns "" and fills *result.
     std::string run_pixels(const uint8_t* data, int width, int height, int stride_bytes,
                            PixelFormat fmt, ImageResult* result);
+    std::string run_pixels(const uint8_t* data, int width, int height, int stride_bytes,
+                           PixelFormat fmt, const RunControl& control, ImageResult* result);
 
     bool initialized() const;
 

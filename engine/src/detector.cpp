@@ -823,6 +823,7 @@ bool Detector::init(const std::string& dir, int threads, bool fp16, bool vulkan,
     set_.upright = opts.side_text > 0.0;
     set_.curved_ratio = opts.det_curved_ratio;
     set_.curved_rescue = opts.det_curved_rescue;
+    set_.digits = opts.det_digits;
 
     threads_ = threads > 0 ? threads : 1;
     net_.opt.num_threads = threads_;
@@ -985,6 +986,65 @@ bool Detector::infer(const ncnn::Mat& input, ncnn::Mat* pred, std::string* err) 
     return ok;
 }
 
+// Small dropped shapes that belong to text (--det-digits): level with an accepted box at most 4 line
+// heights away, or in a column of at least three (accepted or not) with the same height and left or
+// right edge. *out: boxes as high as the text next to them, at most n, the nearest to text first.
+static void digits_beside_text(const std::vector<cv::Rect2f>& small, const std::vector<cv::Rect2f>& kept, int n,
+                               std::vector<cv::Rect2f>* out) {
+    struct Hit { cv::Rect2f r; float d; };
+    std::vector<Hit> hits;
+    const auto mid = [](const cv::Rect2f& r) { return r.y + 0.5f * r.height; };
+    for (const cv::Rect2f& s : small) {
+        bool covered = false;
+        float h = 0.f, cy = mid(s), best = 1e9f;
+        for (const cv::Rect2f& k : kept) {
+            const cv::Rect2f both = k & s;
+            if (both.area() > 0.3f * s.area()) covered = true;
+            // The map shows a letter at about 0.4 of the height of its unclipped line.
+            if (s.height < 0.25f * k.height || s.height > 1.1f * k.height || k.height > 40.f) continue;
+            if (std::fabs(mid(k) - mid(s)) > 0.25f * k.height) continue;
+            const float gap = std::max(k.x - (s.x + s.width), s.x - (k.x + k.width));
+            if (gap < 0.f || gap > 4.f * k.height || gap >= best) continue;
+            best = gap;
+            h = k.height;
+            cy = mid(k);
+        }
+        if (covered) continue;
+        if (h == 0.f) {
+            // A column: the same edge, about the same height, neighbours at most 4 heights up or down.
+            int up = 0, down = 0;
+            float hk = 0.f;
+            const auto look = [&](const cv::Rect2f& k, bool text) {
+                const float ref = text ? k.height : 2.f * k.height, edge = 0.35f * ref;
+                if (text ? (s.height < 0.25f * k.height || s.height > 1.1f * k.height || k.width > 2.5f * k.height)
+                         : (s.height < 0.7f * k.height || s.height > 1.4f * k.height)) return;
+                const float c1 = std::fabs(s.x + 0.5f * s.width - k.x - 0.5f * k.width);
+                const float c2 = std::fabs(s.x + s.width - k.x - k.width);
+                const float c0 = std::fabs(s.x - k.x);
+                if (std::min({c0, c1, c2}) > edge) return;
+                const float dy = mid(k) - mid(s);
+                if (std::fabs(dy) < 0.6f * ref || std::fabs(dy) > 8.f * ref) return;
+                (dy < 0 ? up : down)++;
+                hk = std::max(hk, ref);
+            };
+            for (const cv::Rect2f& k : kept) look(k, true);
+            for (const cv::Rect2f& k : small) look(k, false);
+            if (up + down < 2 || hk == 0.f) continue;
+            h = hk;
+            best = 100.f;
+        }
+        const float w = std::max(s.width + 0.5f * h, 0.75f * h), cx = s.x + 0.5f * s.width;
+        hits.push_back({cv::Rect2f(cx - 0.5f * w, cy - 0.5f * h, w, h), best});
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.d < b.d; });
+    std::vector<cv::Rect2f> res;
+    for (const Hit& t : hits) {
+        if (static_cast<int>(res.size()) >= n) break;
+        if (std::none_of(res.begin(), res.end(), [&](const cv::Rect2f& r) { return (r & t.r).area() > 0.3f * t.r.area(); })) res.push_back(t.r);
+    }
+    out->swap(res);
+}
+
 bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
                            std::vector<DetBox>* boxes, std::string* err) const {
     const float* data = nullptr;
@@ -1029,12 +1089,20 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         double key_y;
         float key_x;
         bool curved = false;
+        bool digits = false;
         std::vector<cv::Point2f> poly;
         int group = -1;
         bool has_upright = false;
         std::array<cv::Point2f, 4> upright{};
     };
     std::vector<Cand> cands;
+    std::vector<cv::Rect2f> kept;   // upright extents of the accepted boxes on the map
+    std::vector<cv::Rect2f> small;  // --det-digits: dropped shapes that could be a digit
+    const auto maybe_digit = [&](const std::vector<cv::Point>& c) {
+        if (set_.digits <= 0) return;
+        const cv::Rect b = cv::boundingRect(c);
+        if (b.height >= 3 && b.height <= 24 && b.width <= 1.6 * b.height) small.push_back(cv::Rect2f(b));
+    };
     struct Part {
         std::vector<cv::Point2f> cpts;
         cv::Point2f pts[4];
@@ -1061,6 +1129,13 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         std::vector<cv::Point2f> exp_vec{expanded[0], expanded[1], expanded[2], expanded[3]};
         order_min_area_box(exp_vec, exp_pts, &sside2);
         if (sside2 < static_cast<float>(set_.min_size + 2)) return;
+        if (set_.digits > 0) {
+            // Level boxes only: a slanted one says nothing about the lines next to it.
+            const auto x = std::minmax({expanded[0].x, expanded[1].x, expanded[2].x, expanded[3].x});
+            const auto y = std::minmax({expanded[0].y, expanded[1].y, expanded[2].y, expanded[3].y});
+            const cv::Rect2f r(x.first, y.first, x.second - x.first, y.second - y.first);
+            if (r.height <= 1.4f * sside2 || r.width <= 1.4f * r.height) kept.push_back(r);
+        }
 
         Cand cand;
         for (int i = 0; i < 4; ++i) {
@@ -1162,11 +1237,15 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         cv::Point2f pts[4];
         float sside = 0.f;
         order_min_area_box(cpts, pts, &sside);
-        if (sside < static_cast<float>(set_.min_size)) continue;
+        if (sside < static_cast<float>(set_.min_size)) {
+            maybe_digit(contours[ci]);
+            continue;
+        }
         const float score = box_score_fast(data, pw, ph, pts);
         if (score < set_.box_thresh) {
             // A long curved line fills only a part of its box: the mean of the box is low although
             // the detector is sure of the line. Judge the outline instead.
+            maybe_digit(contours[ci]);
             if (set_.curved_rescue <= 0.0 || cpts.size() < 5) continue;
             const double area = cv::contourArea(cpts), len = cv::arcLength(cpts, true);
             if (area < 1.0 || len * len < 24.0 * area) continue;  // under 4 times as long as high
@@ -1283,6 +1362,21 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         }
     }
 
+    if (!small.empty() && small.size() <= 400) digits_beside_text(small, kept, set_.digits, &small);
+    else small.clear();
+    for (const cv::Rect2f& r : small) {
+        Cand cand;
+        const float kx = static_cast<float>(orig_w) / static_cast<float>(pw), ky = static_cast<float>(orig_h) / static_cast<float>(ph);
+        const float x0 = std::max(0.f, r.x * kx), x1 = std::min(static_cast<float>(orig_w), (r.x + r.width) * kx);
+        const float y0 = std::max(0.f, r.y * ky), y1 = std::min(static_cast<float>(orig_h), (r.y + r.height) * ky);
+        cand.pts = {cv::Point2f(x0, y0), cv::Point2f(x1, y0), cv::Point2f(x1, y1), cv::Point2f(x0, y1)};
+        cand.score = 0.f;
+        cand.digits = true;
+        cand.key_y = std::nearbyint(static_cast<double>(y0) / 10.0);
+        cand.key_x = x0;
+        cands.push_back(cand);
+    }
+
     std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
         if (a.key_y != b.key_y) return a.key_y < b.key_y;
         return a.key_x < b.key_x;
@@ -1295,6 +1389,7 @@ bool Detector::postprocess(const ncnn::Mat& pred, int orig_w, int orig_h,
         box.pts = cand.pts;
         box.score = cand.score;
         box.curved = cand.curved;
+        box.digits = cand.digits;
         box.group = cand.group;
         box.has_upright = cand.has_upright;
         box.upright = cand.upright;

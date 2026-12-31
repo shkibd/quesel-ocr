@@ -19,7 +19,7 @@ namespace quesel_ocr {
 inline void resize_u8(const cv::Mat& src, cv::Mat& dst, cv::Size size, int interpolation) {
     constexpr int kSpare = 2;
     if (src.type() != CV_8UC3 || src.empty() ||
-        src.data + (static_cast<size_t>(src.rows) + kSpare) * src.step <= src.datalimit) {
+        static_cast<size_t>(src.datalimit - src.data) >= (static_cast<size_t>(src.rows) + kSpare) * src.step) {
         cv::resize(src, dst, size, 0, 0, interpolation);
         return;
     }

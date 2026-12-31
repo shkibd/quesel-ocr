@@ -35,7 +35,11 @@ inline bool is_digit_cp(uint32_t cp) {
 inline bool is_latin_cp(uint32_t cp) {
     return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
            (cp >= 0x00C0 && cp <= 0x024F) || (cp >= 0x1E00 && cp <= 0x1EFF) ||
-           (cp >= 0x0370 && cp <= 0x03FF) || (cp >= 0x0400 && cp <= 0x052F);
+           (cp >= 0x0370 && cp <= 0x03FF) || (cp >= 0x0400 && cp <= 0x052F) ||
+           // the other scripts written from left to right: Indic to Tibetan, Myanmar and Georgian,
+           // Hangul, Ethiopic, Khmer, kana, Chinese characters
+           (cp >= 0x0900 && cp <= 0x109F && cp != 0x0964 && cp != 0x0965) || (cp >= 0x10A0 && cp <= 0x139F) || (cp >= 0x1780 && cp <= 0x17FF) ||
+           (cp >= 0x3041 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7A3);
 }
 inline bool is_ltr_strong(uint32_t cp) { return is_digit_cp(cp) || is_latin_cp(cp); }
 

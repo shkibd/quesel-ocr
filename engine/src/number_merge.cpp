@@ -58,6 +58,7 @@ bool may_hold_number(const RecOutcome& line) {
     const double px = line.num_frames > 0 ? static_cast<double>(line.padded_width) / line.num_frames : 0.0;
     for (size_t i = 1; i < c.size(); ++i)
         if (px * (c[i].first_frame - c[i - 1].last_frame) >= 44.0) return true;
+    if (!c.empty() && (px * c.front().first_frame >= 44.0 || line.resized_width - px * (c.back().last_frame + 1) >= 44.0)) return true;
     for (size_t i = 0; i < c.size(); ++i) {
         const uint32_t cp = cp_of(c[i].text);
         if (is_digit_cp(cp)) return true;

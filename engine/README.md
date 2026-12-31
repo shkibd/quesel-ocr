@@ -21,8 +21,12 @@ OpenMP).
   version's `Extractor` is single-use (reusing one returns the previous
   output), so each recognition job creates a fresh extractor from the shared
   net while the OS threads stay alive.
-- `src/pipeline.cpp` – `Engine` implementation, stage timing, longest-first
-  recognition scheduling.
+- `src/pipeline.cpp` – `Engine`: loading, one run, the list of stages of a page. The page itself is `PageRun`
+  (`src/page_run.h`: everything that one stage leaves for a later one), with one file per group of stages:
+  `page_detect.cpp` (text boxes, picture blocks, missed text, crops), `page_scripts.cpp` (script of the page and of each
+  line, first reading), `page_chains.cpp` (second readings of single lines), `page_rescue.cpp` (rules for whole pages after
+  that), `page_side.cpp` (text seen from the side), `page_output.cpp` (words, filters, boxes, order).
+- `src/line_text.*`, `line_crop.*`, `line_rules.*`, `screen_layout.*` – helpers without page state.
 - `src/options.cpp` – `parse_options` / `load_profile` (the single engine-flag
   parser used by the CLI and the library).
 - `src/cli.cpp` – `quesel_ocr_cli`.
@@ -115,6 +119,23 @@ memory), `BGRA8888`, `RGB888` and `BGR888`, converts the buffer to the BGR
 image.  The public header already includes `opencv2/core.hpp` for
 `run(const cv::Mat&)`, so an app links OpenCV as the library does.
 
+Both take an optional `RunControl` before the result:
+
+```cpp
+quesel_ocr::RunControl control;
+control.skip_areas.push_back({x0, y0, x1, y1});          // text the app knows already
+control.cancelled = [&] { return page_gone.load(); };    // an atomic flag of the app
+err = engine.run_pixels(data, width, height, stride_bytes,
+                        quesel_ocr::PixelFormat::RGBA8888, control, &result);
+if (err == quesel_ocr::Engine::kCancelled) return;
+```
+
+Detected lines with more than 60 % of their box inside one of the areas are dropped before
+reading and are not returned (`result.skipped_lines` counts them); decisions about the whole
+page, such as its language, then rest on the remaining lines.  `cancelled` is asked before each
+detection and before each line, from several threads, so it must be quick.  A network that is
+already computing finishes first.  The engine is ready for the next picture right away.
+
 Required and optional models: `Engine::init` requires the detector (`--det`),
 the base reader (`--rec`) and, when set, the script classifier
 (`--script-cls`); if one of these cannot be loaded, init returns an error.
@@ -194,7 +215,7 @@ detector threads and `opts.rec_workers` recogniser workers; the profile's
 for the cascade reader (profiles: 1 since 19 Dec; same output, Snapdragon 865 9-18 % and Snapdragon 845
 up to 7 % faster than 2 on dense/Japanese pages, Snapdragon 662 1-3 % slower).  Per-device knobs the app sets after loading a profile
 are `opts.threads`, `opts.rec_workers`, `opts.fp16`, `opts.big_cores`,
-`opts.omp_blocktime`, `opts.rec_omp_blocktime`, `opts.cls_pool`,
+`opts.omp_blocktime`, `opts.rec_omp_blocktime`,
 `opts.pin_workers`, `opts.perf_hint` and, in the Android
 build only, `opts.vulkan_det`/`opts.vulkan_rec`.  Thread counts and `--fp16`
 are deliberately not part of the profiles.
@@ -343,7 +364,7 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--profile FILE --model-root DIR]
           [--limit-type min|max] [--limit-side N] [--threads N] [--rec-workers N]
           [--fp16 0|1] [--vulkan-det 0|1] [--vulkan-rec 0|1] [--big-cores 0|1]
-          [--omp-blocktime N] [--rec-omp-blocktime N] [--cls-pool 0|1|2] [--sched new|legacy] [--warmup W] [--repeats R] [--chars]
+          [--omp-blocktime N] [--rec-omp-blocktime N] [--warmup W] [--repeats R] [--chars]
           [--script-cls DIR] [--rec-<script> DIR ...]
           [--rec-ckb DIR] [--ckb-min-lines N] [--cls-top2-thresh F]
           [--cls-fastpath-thresh F] [--cls-new-page-share F]
@@ -369,7 +390,7 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--screen-min-short N] [--screen-min-aspect F] [--screen-min-bands 0|1]
           [--screen-landscape 0|1] [--screen-blocks KPX] [--screen-block-max-ratio F]
           [--screen-block-gain G] [--screen-block-photo 0|1]
-          [--screen-ink N] [--screen-ink-ratio F]
+          [--screen-ink N] [--screen-ink-ratio F] [--screen-ink-prob F]
           [--photo-first-scale F] [--photo-small-px F] [--photo-max-flat F]
           [--pixel-budget N] [--det-thresh F] [--det-box-thresh F]
           [--det-unclip-ratio F] [--crop-margin F] [--det-curved 0|1]
@@ -398,6 +419,8 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
           [--cascade-minp-below F] [--cascade-margin-below F]
           [--gate-signal-frame first|peak]
           [--cascade-rec2 DIR] [--cascade2-margin F] [--cascade2-revive 0|1]
+          [--cascade-span F] [--det-digits N] [--reading-order 0|1] [--rec-tight 0|1]
+          [--keep-rule F] [--drop-icon-text 0|1]
           [--int8-models LIST] [--int8-force 0|1]
           [--tall-restack 0|1] [--tall-restack-gate mean|minp|margin]
           [--tall-restack-below F] [--tall-restack-min-aspect F]
@@ -422,12 +445,10 @@ quesel_ocr_cli --det DIR --rec DIR --images DIR_OR_FILE --out OUT.jsonl
 
 Defaults: threads 4, rec-workers 4, fp16 0, Vulkan off, all cores, openmp
 blocktime: ncnn default 20 (`--omp-blocktime N` overrides; 0 made the 4-thread
-detector about 3x slower on the Snapdragon 845, 71 -> 235 ms), classifiers serial
-(`--cls-pool 0`; `1` = thread pool, `2` = OpenMP team, faster only on 150+-line
-pages), warmup 1, repeats 1.  `--rec-omp-blocktime N` sets the blocktime for
+detector about 3x slower on the Snapdragon 845, 71 -> 235 ms), warmup 1, repeats 1.  `--rec-omp-blocktime N` sets the blocktime for
 reader nets only (default -1 = use `--omp-blocktime`): the detector, script
 classifiers and orientation net keep `--omp-blocktime`, while every reader net
-(`RecScheduler`/`RecPool`, including a `--cascade-threads 2` multi-threaded
+(`RecScheduler`, including a `--cascade-threads 2` multi-threaded
 cascade reader) uses `--rec-omp-blocktime`.  `--limit-side`/`--limit-type`
 default to the values exported from
 `inference.yml` (736/min for the v6 models).  Recognition jobs are scheduled
@@ -444,10 +465,10 @@ CLI flags (`--images`, `--out`, `--warmup`, `--repeats`, `--chars`,
 `--line-list`, `--dump-crops`, `--line-pad-frac`) are the ones the library API
 hands back as "unknown".
 
-`--sched new` (default) runs all readers, script/orientation classifiers and per-line
-chains (route_by_text -> cascade -> TTA -> curved-dual) on one shared scheduler of
-`--rec-workers` threads, with per-worker allocators.  `--sched legacy` keeps the old
-per-reader `RecPool` stage pipeline for A/B comparison (same text/box output).
+All readers, script/orientation classifiers and per-line chains (route_by_text -> cascade ->
+TTA -> curved-dual) run on one shared scheduler of `--rec-workers` threads, with per-worker
+allocators.  The older stage-by-stage pipeline (`--sched legacy`, `--cls-pool`) was removed on
+29 Dec; `--cls-pool N` and `--sched new` are still accepted, without effect.
 
 Multi-script mode (`--script-cls DIR` plus `--rec-<script> DIR` mappings):
 the tiny classifier in `models/script_cls_v3` picks the reader per line;
@@ -555,8 +576,7 @@ default so the default pipeline keeps parity):
   (20 Dec). Phones, realdev, with `--kana-top1-evidence 1` in both arms (off, off / on, on):
   Snapdragon 865 best p95 511, 529 / 478, 478 ms, mean 246, 250 / 240, 239 ms; Snapdragon 662
   fast p95 2909, 2949 / 2895, 2867 ms, mean 1115, 1115 / 1096, 1095 ms; Snapdragon 845 best
-  inside its run-to-run drift (mean 725, 631 / 700, 699 ms). Default scheduler only
-  (`--sched legacy` reads the base lines later).
+  inside its run-to-run drift (mean 725, 631 / 700, 699 ms).
 * `--page-prior 1` (off by default): page-level script prior for every per-script reader.
   When confident long lines (crop width >= 2 x height and >= 64 px, top-1 probability
   >= 0.8) are dominated by a non-base script S with at least `--page-prior-share`
@@ -588,7 +608,7 @@ default so the default pipeline keeps parity):
   Arabic reader read. Lines that may hold a number are read again and only the numbers are taken
   over (`src/number_merge.h`). The profiles use `ckb28_rec`.
 * `--rec-arabic-ext DIR` (off by default): second Arabic-script reader for Persian, Urdu, Punjabi,
-  Uyghur, Pashto and Sindhi pages (shipped: `arx113_rec`). Pages in one of them by their words or
+  Uyghur, Pashto and Sindhi pages (shipped: `arx113_rec_v2`). Pages in one of them by their words or
   letters are read again with it. On other Arabic-script pages whose median line confidence is
   below `--arabic-ext-below` (0.90) the three longest lines are tried, and the page is read again if
   their confidence rises by `--arabic-ext-margin` (0.20) to at least `--arabic-ext-min` (0.70). A page that the Kurdish rule took but that
@@ -617,9 +637,8 @@ default so the default pipeline keeps parity):
     nothing but common words of the table (no digits, accents or signs other than . , ! ?) and its least sure
     character has at least probability F.
   Lines read by Tesseract are not touched. `ImageResult::word_spaces_inserted` and `words_fixed` count the
-  edits; `QUESEL_OCR_DEBUG_LINES=1` prints every changed line. Default scheduler only (not `--sched-legacy`).
-* Second readings of single lines (all off by default, on in the profiles; they need `--word-table` and the
-  default scheduler; `QUESEL_OCR_DEBUG_CHECK=1` prints every comparison):
+  edits; `QUESEL_OCR_DEBUG_LINES=1` prints every changed line.
+* Second readings of single lines (all off by default, on in the profiles; they need `--word-table`; `QUESEL_OCR_DEBUG_CHECK=1` prints every comparison):
   * `--script-check F` (0.1): Cyrillic and Greek capitals look like Latin ones and the base reader is sure of
     its look-alikes ("HAWA" for "НАША"). A Latin line without known words whose Cyrillic or Greek probability
     is at least F (0.3 F when the page is mostly in that script) is read by that script's reader too. The word
@@ -647,6 +666,27 @@ default so the default pipeline keeps parity):
   * `--revive-turned 0.9` (best and accurate): a line found upside down. `--cascade-revive-conf` asks 0.95 of a
     line whose first reading was poor, and that of an upside-down line always is. The turned reading counts like a
     first one when it has this confidence, is at least 0.15 surer than before and has four letters or digits.
+* `--cascade-span F` (0 = off): when the unsure words of a line cover at most the share F of it, the second reader
+  (`--cascade-rec`) reads only the stretch from the first to the last of them, and the result is put back into the line.
+* `--det-digits N` (0 = off): up to N small shapes per picture that the detector found but dropped (too thin or too
+  unsure) are read when they stand level with a text line or one under another in a column, such as line numbers.
+  They stay only when read surely as one to three digits.
+* `--rec-tight 1` (0 = off, on in the profiles): on screenshots, readers without attention layers (the base reader) get
+  the line without empty columns behind it, its width rounded to 8 instead of filled up to 32. The empty part only
+  weakens the averages these networks take over the whole width. Readers with attention layers were trained with it and
+  keep it; so do all readers on photos, where nothing was gained.
+* `--keep-rule 0.25` (0 = off, on in the profiles; needs `--word-table`; `src/keep_rule.h`): drops nonsense lines. All signals of a
+  line (confidence, unsure letters, script classifier, detector score, size, known words, agreement of two readers) are weighed into the
+  chance that its words are right; a line below a quarter of the average of its page goes. A page that is hard to read as a whole
+  keeps its lines, because its average is low too. The rule only drops, it never brings a rejected line back.
+  The average is taken twice, the second time without the lines that fell below the first one.
+* `--drop-icon-text 1` (0 = off, on in the profiles): drops icons that were read as text: a row of one repeated letter
+  ("f f f f", status bars and stars), a lone small Latin letter, a lone sign, and a lone Chinese or Japanese letter on a
+  page of at least four lines that has hardly any others.
+* `--reading-order 1` (0 = off, on in the profiles; `src/reading_order.h`): the lines come in reading order. The page is cut again and again
+  at empty strips into columns of running text and into rows; rows and columns of right-to-left scripts run from the
+  right, vertical lines from right to left. Level columns count as text and not as a table when both hold five or more
+  long, closely set lines and are about equally wide. Off, the lines come in rows of 10 pixels over the whole width.
 * `--min-conf-alphabet F` (0 = off, 0.6 in the profiles): a line that a routed Latin or Cyrillic reader, or the reader for digits, gave with less
   confidence is dropped as texture; lines of one word need 0.1 more. Lines with enough known words, lines two readers agree on, rescued lines
   and those of Tesseract stay.
@@ -654,7 +694,7 @@ default so the default pipeline keeps parity):
   F line heights and their heights are alike (slanted axis labels that the detector cuts into pieces).
 * Text seen from the side and mirror images (off by default, on in the profiles; default scheduler; `src/side_text.h`;
   `QUESEL_OCR_DEBUG_SIDE=1` prints every view and decision; details in docs/MODEL-CHANGES.md):
-  * `--side-text F` (0 = off, 0.95 in the profiles) with `--side-rec DIR` (`v6_small_rec_side`): a Latin line below F that is
+  * `--side-text F` (0 = off, 0.95 in the profiles) with `--side-rec DIR` (`v6_small_rec_side_v3`): a Latin line below F that is
     slanted, narrowing, squeezed or on top of its own mirror image is read again from a crop with upright sides, 1.5
     times as wide as it is. A result from 0.6 to 0.95 is followed by one 2.2 times as wide and, for slanted lines, one
     along the slant. With a mirror image the upper half is read too. The new reading must be clearly surer or have
@@ -684,7 +724,7 @@ default so the default pipeline keeps parity):
   * Kurdish signs: when the word tables leave a page with the Arabic reader although that reader is unsure, the
     Kurdish reader tries the three longest lines. It takes the page when its mean confidence is at least 0.75 and
     either two of the lines hold Sorani letters and it gains 0.03, or one does and it gains 0.1, unless the reader
-    of the other Arabic-script languages is as sure or the text holds letters of Urdu or its relatives.
+    of the other Arabic-script languages is as sure or surer or the text holds letters of Urdu or its relatives.
   * Stray lines: a line in a script the page is not in, read below 0.5 and without known words, is dropped unless
     the classifier gives that script 0.8 or more.
 * `--rec-other_symbol DIR`: reader for lines of the class `other_symbol` (digits, signs, icons). The profiles
@@ -729,6 +769,8 @@ default so the default pipeline keeps parity):
   noon-with-v), the page's texts map Arabic YEH (U+064A) and ALEF MAKSURA
   (U+0649) to Farsi YEH (U+06CC) and Arabic HEH (U+0647) to AE (U+06D5).
   A code-point rule, no word list; pages without those letters are unchanged.
+  HEH becomes AE only on a page with a letter that only Kurdish uses; with 10 or more HEH there must be
+  at least half as many of those letters, so that a misread logo does not change a Persian or Pashto page.
 * `--rec-ckb DIR` (off by default = empty): Sorani Kurdish page re-reader.  After
   all normal re-reads (routing, route-by-text, cascade, TTA, curved dual), the
   lines whose final reader is the `--rec-arabic` reader (no effect when there is
@@ -888,7 +930,7 @@ The TTA setting used by the profiles: `--tta-below 0.9 --tta-variants rot180`.
 Recognition rescue re-reads (`--tall-restack 1`, `--invert-reread 1`; both off
 by default, so the default pipeline is unchanged).  They run after the
 per-line chains (routing, route-by-text, cascade, TTA, curved dual) and before
-the line filters, in both schedulers (`--sched new` and `--sched legacy`):
+the line filters:
 
 * `--tall-restack 1`: a crop whose pre-rotation height/width is at least
   `--tall-restack-min-aspect` (default 1.5, the same rule `crop_box` uses for
@@ -1030,6 +1072,8 @@ on the screen (quesel reads the whole screen). Three options, all off by default
   are detected again with `--det` at `--screen-ink-ratio` (2.0) detector pixels per page pixel, or less when they would
   take more than the `--screen-blocks` budget together. New lines are added, scraps of boxes
   under them go, lines that had a box keep it.
+* `--screen-ink-prob F` (off by default): a region is only detected again when the page pass gave at least one of its
+  pixels the text probability F. Pictures and patterns that only look busy have almost none.
 Measurements are in `docs/MODEL-CHANGES.md` ("Phone screenshots" and "Pictures inside
 screenshots").
 

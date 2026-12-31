@@ -19,6 +19,7 @@ struct DetBox {
     float score = 0.f;
     bool curved = false;                 // polygon unwarp candidate (--det-curved 1)
     std::vector<cv::Point2f> poly;       // unclipped polygon in image coordinates (when curved)
+    bool digits = false;                 // small shape beside text (--det-digits): kept only as a number
     int group = -1;                      // contour id (shared by valley-cut parts)
     bool has_upright = false;
     std::array<cv::Point2f, 4> upright{};  // the box with upright sides (side_text.h)
@@ -45,6 +46,7 @@ struct DetSettings {
     double curved_ratio = 0.78; // polygon area / minAreaRect area gate
     double curved_rescue = 0.0; // min mean probability of the outline (--det-curved-rescue)
     bool upright = false;       // fill DetBox::upright (--side-text)
+    int digits = 0;             // small shapes beside text to keep (--det-digits)
     int max_candidates = 1000;
     int min_size = 3;
     int limit_side_len = 736;   // DetResizeForTest defaults (yml has null)

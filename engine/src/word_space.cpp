@@ -806,7 +806,7 @@ std::string one_script_words(const WordTable& table, const std::string& text, bo
         }
         const bool gr = 2 * greek > twins + foreign;
         for (uint32_t c : w)
-            if (!cyrillic_or_greek(c) && ((c < 0x80 && std::isalpha(static_cast<int>(c))) || (c >= 0xC0 && c <= 0x24F)))
+            if (!cyrillic_or_greek(c) && ((c < 0x80 && std::isalpha(static_cast<int>(c))) || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7)))
                 latin_only += !foreign_twin(c, gr);
         std::string same, as_latin, as_foreign;
         for (uint32_t c : w) {

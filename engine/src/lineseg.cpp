@@ -1452,6 +1452,9 @@ void rejoin_fragments(std::vector<TextLine>* lines,
             if (wx1 > wx0) { it.cx0 = wx0; it.cx1 = wx1; }
         }
     };
+    const auto signs_of = [](const std::string& t) {
+        return static_cast<size_t>(std::count_if(t.begin(), t.end(), [](char c) { return (c & 0xC0) != 0x80; }));
+    };
     auto add_space_between = [&](const std::string& a, const std::string& b) {
         if (a.empty() || b.empty()) return false;
         return !(a.back() == ' ' || b.front() == ' ');
@@ -1553,16 +1556,24 @@ void rejoin_fragments(std::vector<TextLine>* lines,
             const bool add_space = (gap > opts.rejoin_space_frac * havg) &&
                                    add_space_between(A.line.text, B.line.text);
             // Merge words: without a separating space, join the boundary words.
+            // A line without word boxes counts as one word.
+            for (Item* it : {&A, &B})
+                if (it->line.words.empty() && !it->line.text.empty() && !(A.line.words.empty() && B.line.words.empty())) {
+                    Word w;
+                    w.text = it->line.text;
+                    w.confidence = it->line.confidence;
+                    for (int j = 0; j < 4; ++j) w.points[j] = it->line.points[j];
+                    it->line.words.push_back(w);
+                }
             if (!A.line.words.empty() && !B.line.words.empty()) {
                 if (!add_space) {
                     Word& wa = A.line.words.back();
                     const Word& wb = B.line.words.front();
-                    const double la = std::max<size_t>(1, wa.text.size());
-                    const double lb = std::max<size_t>(1, wb.text.size());
+                    const double la = std::max<size_t>(1, signs_of(wa.text));
+                    const double lb = std::max<size_t>(1, signs_of(wb.text));
                     wa.text += wb.text;
                     wa.confidence = static_cast<float>(
                         (wa.confidence * la + wb.confidence * lb) / (la + lb));
-                    std::vector<const TextLine*> tmp_lines(2);
                     // union of the two word quads
                     double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
                     for (const Point& p : wa.points) {
@@ -1586,19 +1597,25 @@ void rejoin_fragments(std::vector<TextLine>* lines,
                 } else {
                     for (const Word& w : B.line.words) A.line.words.push_back(w);
                 }
-            } else if (!B.line.words.empty() && A.line.words.empty()) {
-                A.line.words = B.line.words;
             }
             for (const Char& c : B.line.chars) A.line.chars.push_back(c);
-            const size_t la = std::max<size_t>(1, A.line.text.size());
-            const size_t lb = std::max<size_t>(1, B.line.text.size());
+            const size_t la = std::max<size_t>(1, signs_of(A.line.text));
+            const size_t lb = std::max<size_t>(1, signs_of(B.line.text));
             A.line.confidence = static_cast<float>(
                 (A.line.confidence * la + B.line.confidence * lb) / (la + lb));
             A.line.det_confidence = std::max(A.line.det_confidence, B.line.det_confidence);
             if (add_space) A.line.text += " ";
             A.line.text += B.line.text;
             std::vector<const TextLine*> two{&A.line, &B.line};
-            A.line.points = bbox_quad(two);
+            const auto slope = [](const TextLine& l) {
+                return std::fabs(l.points[1].y - l.points[0].y) / std::max(1.f, std::fabs(l.points[1].x - l.points[0].x));
+            };
+            if (std::min(slope(A.line), slope(B.line)) > 0.03f) {  // tilted: from A's left end to B's right end
+                A.line.points[1] = B.line.points[1];
+                A.line.points[2] = B.line.points[2];
+            } else {
+                A.line.points = bbox_quad(two);
+            }
             A.stats.h_core = 0.5 * (A.stats.h_core + B.stats.h_core);
             A.stats.sw = 0.5 * (A.stats.sw + B.stats.sw);
             update_geom(A);

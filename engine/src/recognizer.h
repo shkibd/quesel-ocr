@@ -141,6 +141,13 @@ public:
     // Ensure a reader directory is loaded (thread-safe, shared by all workers).
     bool ensure_reader(const std::string& dir, int threads_per_worker, std::string* err);
 
+    // While `cancelled` returns true, jobs end with the error "cancelled" instead of running. Set it
+    // only while no job is active; an empty function = never.
+    void set_cancel(std::function<bool()> cancelled);
+    // For the lines submitted from now on: no empty part behind the line for readers without
+    // attention layers (--rec-tight).
+    void set_tight(bool on);
+
     // Submit one recognition job (crop width sets the longest-first order).
     // done(outcome, err, ok) is called on a worker thread before the job stops
     // counting as active.
@@ -152,7 +159,7 @@ public:
     bool submit_task(int width, TaskFn fn, TaskDone done);
 
     // Wait until no queued job, running job, or job callback is active.
-    void wait_idle();
+    void wait_idle(const char* what = "");
 
     // Waits until idle, then frees every worker's cached ncnn pool-allocator
     // blocks (they are kept for reuse and otherwise grow with every new crop

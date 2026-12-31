@@ -9,6 +9,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <atomic>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
@@ -64,7 +65,9 @@ const TessOptions& tess_options() { return g_tess_options; }
 // and the immutable settings.  Extractors and allocators live on the calling
 // worker thread; loading happens once before the model is published.
 struct RecModel {
+    std::string dir;
     ncnn::Net net;
+    bool attention = false;  // the network has attention layers
     RecSettings set;
 
     bool tess = false;              // tess.txt present: Tesseract LSTM reader
@@ -75,9 +78,10 @@ struct RecModel {
 
     bool load(const std::string& dir, bool fp16, bool vulkan, int threads,
               int omp_blocktime, std::string* err);
-    bool preprocess(const cv::Mat& crop, ncnn::Mat* out, int* resized_w,
+    bool preprocess(const cv::Mat& crop, bool tight, ncnn::Mat* out, int* resized_w,
                     int* pad_w) const;
-    bool recognize(const cv::Mat& crop, RecOutcome* outcome, std::string* err,
+    // tight: no empty part behind the line for readers without attention layers
+    bool recognize(const cv::Mat& crop, bool tight, RecOutcome* outcome, std::string* err,
                    tesseract::TessBaseAPI* api,
                    ncnn::UnlockedPoolAllocator* blob_alloc,
                    ncnn::UnlockedPoolAllocator* ws_alloc) const;
@@ -658,10 +662,11 @@ bool RecModel::load(const std::string& dir, bool fp16, bool vulkan, int threads,
         if (err) *err = "cannot load " + model;
         return false;
     }
+    attention = std::any_of(net.layers().begin(), net.layers().end(), [](const ncnn::Layer* l) { return l->type == "MultiHeadAttention"; });
     return true;
 }
 
-bool RecModel::preprocess(const cv::Mat& crop, ncnn::Mat* out,
+bool RecModel::preprocess(const cv::Mat& crop, bool tight, ncnn::Mat* out,
                           int* resized_w_out, int* pad_w_out) const {
     const int h = crop.rows;
     const int w = crop.cols;
@@ -671,9 +676,13 @@ bool RecModel::preprocess(const cv::Mat& crop, ncnn::Mat* out,
         static_cast<int>(std::max(16.0, std::nearbyint(static_cast<double>(set.img_h) * ratio)));
     resized_w = std::min(resized_w, std::max(set.img_w_max, 3200));
 
+    // Readers that are only convolutions gain nothing from the empty part behind the line, it only
+    // weakens the averages over the whole width.  Readers with attention layers were trained with it.
+    const bool fit = tight && !attention;
+    if (fit) resized_w = std::max(16, (resized_w + 4) / 8 * 8);
     cv::Mat resized;
     resize_u8(crop, resized, cv::Size(resized_w, set.img_h), cv::INTER_LINEAR);
-    const int pad_w = static_cast<int>(std::ceil(resized_w / 32.0)) * 32;
+    const int pad_w = fit ? resized_w : (resized_w + 31) / 32 * 32;
 
     float lut[256];
     for (int v = 0; v < 256; ++v) {
@@ -975,7 +984,7 @@ bool RecModel::decode(const ncnn::Mat& feat, RecOutcome* outcome,
     return true;
 }
 
-bool RecModel::recognize(const cv::Mat& crop, RecOutcome* outcome,
+bool RecModel::recognize(const cv::Mat& crop, bool tight, RecOutcome* outcome,
                          std::string* err, tesseract::TessBaseAPI* api,
                          ncnn::UnlockedPoolAllocator* blob_alloc,
                          ncnn::UnlockedPoolAllocator* ws_alloc) const {
@@ -986,7 +995,7 @@ bool RecModel::recognize(const cv::Mat& crop, RecOutcome* outcome,
 #endif
     ncnn::Mat in;
     int resized_w = 0, pad_w = 0;
-    if (!preprocess(crop, &in, &resized_w, &pad_w)) return false;
+    if (!preprocess(crop, tight, &in, &resized_w, &pad_w)) return false;
     outcome->resized_width = resized_w;
     outcome->padded_width = pad_w;
     // This ncnn version's extractor is single-use: reusing one after clear()
@@ -1171,7 +1180,7 @@ void RecPool::Impl::worker_main(int cpu, bool fast) {
         tess_api_ptr = tess_api.get();
 #endif
         const auto t0 = Clock::now();
-        const bool ok = model.recognize(jobs[idx], &outcome, &err, tess_api_ptr,
+        const bool ok = model.recognize(jobs[idx], false, &outcome, &err, tess_api_ptr,
                                         blob_alloc.get(), ws_alloc.get());
         outcome.ms = elapsed_ms(t0, Clock::now());
         outcome.ok = ok;
@@ -1195,6 +1204,7 @@ struct RecScheduler::Impl {
         bool is_reader = false;
         std::shared_ptr<RecModel> model;
         cv::Mat crop;
+        bool tight = false;
         RecScheduler::JobDone done;
         RecScheduler::TaskFn fn;
         RecScheduler::TaskDone tdone;
@@ -1245,6 +1255,21 @@ struct RecScheduler::Impl {
     bool tiered = false;
     bool stop = false;
     uint64_t next_id = 0;
+    std::function<bool()> cancelled;
+    std::atomic<bool> tight{false};  // set_tight
+    // QUESEL_OCR_DEBUG_IDLE: worker time without work since the last wait_idle(), jobs waiting or not.
+    double idle_ms = 0.0, span_ms = 0.0;
+    Clock::time_point idle_t = Clock::now();
+    const bool count_idle = std::getenv("QUESEL_OCR_DEBUG_IDLE") != nullptr;
+    void count_idle_locked() {
+        if (!count_idle) return;
+        const auto now = Clock::now();
+        if (active > 0) {
+            span_ms += elapsed_ms(idle_t, now);
+            idle_ms += elapsed_ms(idle_t, now) * (workers - running_cost);
+        }
+        idle_t = now;
+    }
 
     int cost_of(const Job& j) const {
         return std::min(std::max(1, j.cost), workers);
@@ -1257,6 +1282,7 @@ struct RecScheduler::Impl {
         auto it = readers.find(dir);
         if (it != readers.end()) return it->second;
         auto model = std::make_shared<RecModel>();
+        model->dir = dir;
         const auto t0 = Clock::now();
         if (!model->load(dir, fp16 && !model_in_list(fp32_models, dir), vulkan,
                          threads_per_worker, omp_blocktime, err))
@@ -1269,6 +1295,7 @@ struct RecScheduler::Impl {
     void submit(std::shared_ptr<Job> job) {
         {
             std::lock_guard<std::mutex> lk(m);
+            count_idle_locked();
             job->id = ++next_id;
             ready[job->width].push_back(job);
             ++ready_count;
@@ -1361,7 +1388,13 @@ struct RecScheduler::Impl {
 #endif
 
     void run_job(WorkerLocal& wl, const std::shared_ptr<Job>& job) {
-        if (job->is_reader) {
+        if (cancelled && cancelled()) {
+            if (job->is_reader) {
+                if (job->done) job->done(RecOutcome(), "cancelled", false);
+            } else if (job->tdone) {
+                job->tdone("cancelled", false);
+            }
+        } else if (job->is_reader) {
             RecOutcome outcome;
             std::string err;
             bool ok = true;
@@ -1380,9 +1413,11 @@ struct RecScheduler::Impl {
                     ba = wl.blob_mt.get();
                     wa = wl.ws_mt.get();
                 }
-                ok = job->model->recognize(job->crop, &outcome, &err, api, ba, wa);
+                ok = job->model->recognize(job->crop, job->tight, &outcome, &err, api, ba, wa);
                 outcome.ms = elapsed_ms(t0, Clock::now());
                 outcome.ok = ok;
+                static const bool cost = std::getenv("QUESEL_OCR_DEBUG_COST") != nullptr;
+                if (cost) std::fprintf(stderr, "cost %s %dx%d %.1f\n", job->model->dir.c_str(), job->crop.cols, job->crop.rows, outcome.ms);
             }
             if (job->done) job->done(outcome, err, ok);
         } else {
@@ -1394,6 +1429,7 @@ struct RecScheduler::Impl {
         const int cost = cost_of(*job);
         {
             std::lock_guard<std::mutex> lk(m);
+            count_idle_locked();
             running_cost -= cost;
             if (active > 0) --active;
             if (active == 0) idle_cv.notify_all();
@@ -1418,6 +1454,7 @@ struct RecScheduler::Impl {
                     job_cv.wait(lk, [&] { return stop || can_pop_locked(false); });
                 }
                 if (stop) return;
+                count_idle_locked();
                 job = pop_locked(wl.fast);
                 if (!job) continue;
                 if (wl.fast && tiered && ready_count > 0) job_cv.notify_all();
@@ -1496,12 +1533,15 @@ bool RecScheduler::ensure_reader(const std::string& dir, int threads_per_worker,
 
 bool RecScheduler::submit_reader(const std::string& dir, int threads_per_worker,
                                  const cv::Mat& crop, JobDone done, std::string* err) {
+    static const bool trace = std::getenv("QUESEL_OCR_DEBUG_READERS") != nullptr;
+    if (trace) std::fprintf(stderr, "reader %s\n", dir.c_str());
     auto model = impl_->get_reader(dir, threads_per_worker, err);
     if (!model) return false;
     auto job = std::make_shared<Impl::Job>();
     job->is_reader = true;
     job->model = std::move(model);
     job->crop = crop;
+    job->tight = impl_->tight;
     job->width = crop.cols;
     job->cost = job->model->threads_per_worker;
     job->done = std::move(done);
@@ -1524,9 +1564,21 @@ bool RecScheduler::submit_task(int width, TaskFn fn, TaskDone done) {
     return true;
 }
 
-void RecScheduler::wait_idle() {
+void RecScheduler::set_cancel(std::function<bool()> cancelled) {
+    wait_idle();
+    std::lock_guard<std::mutex> lk(impl_->m);
+    impl_->cancelled = std::move(cancelled);
+}
+
+void RecScheduler::set_tight(bool on) { impl_->tight = on; }
+
+void RecScheduler::wait_idle(const char* what) {
     std::unique_lock<std::mutex> lk(impl_->m);
     impl_->idle_cv.wait(lk, [&] { return impl_->active == 0; });
+    static const bool dbg = std::getenv("QUESEL_OCR_DEBUG_IDLE") != nullptr;
+    if (dbg && impl_->span_ms > 0.0)
+        std::fprintf(stderr, "idle span=%.1f idle=%.1f workers=%d %s\n", impl_->span_ms, impl_->idle_ms, impl_->workers, what);
+    impl_->span_ms = impl_->idle_ms = 0.0;
 }
 
 void RecScheduler::trim() {

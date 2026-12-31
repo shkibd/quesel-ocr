@@ -48,6 +48,7 @@ endif()
 set(QUESEL_OCR_SOURCES
     src/util.cpp
     src/config.cpp
+    src/cpu_layout.cpp
     src/options.cpp
     src/detector.cpp
     src/curved.cpp
@@ -58,14 +59,27 @@ set(QUESEL_OCR_SOURCES
     src/ar_space.cpp
     src/ar_lexicon.cpp
     src/lang_route.cpp
+    src/keep_rule.cpp
     src/missed_text.cpp
+    src/reading_order.cpp
     src/side_text.cpp
+    src/span_reread.cpp
     src/word_space.cpp
     src/number_merge.cpp
     src/ar_crop.cpp
     src/restack.cpp
     src/lineseg.cpp
     src/pipeline.cpp
+    src/page_detect.cpp
+    src/page_chains.cpp
+    src/page_rescue.cpp
+    src/page_scripts.cpp
+    src/page_side.cpp
+    src/page_output.cpp
+    src/line_text.cpp
+    src/screen_layout.cpp
+    src/line_crop.cpp
+    src/line_rules.cpp
     src/jsonl.cpp
     src/rec_lines.cpp
     src/probe.cpp
@@ -79,7 +93,7 @@ if(QUESEL_OCR_MNN)
     target_compile_definitions(quesel_ocr PUBLIC QUESEL_OCR_MNN=1)
     target_link_libraries(quesel_ocr PUBLIC "${QUESEL_OCR_MNN_ROOT}/lib/libMNN.a")
     if(QUESEL_OCR_ANDROID)
-        target_link_libraries(quesel_ocr PUBLIC log android dl)
+        target_link_libraries(quesel_ocr PUBLIC log android)
     endif()
 endif()
 if(QUESEL_OCR_TESS)
@@ -107,6 +121,7 @@ if(QUESEL_OCR_ANDROID)
     target_include_directories(quesel_ocr PUBLIC "${QUESEL_OCR_OCV_ROOT}/jni/include")
     target_link_libraries(quesel_ocr PUBLIC ${OpenCV_LIBS})
     target_compile_definitions(quesel_ocr PUBLIC QUESEL_OCR_ANDROID=1)
+    target_link_libraries(quesel_ocr PUBLIC dl)  # perf_hint.cpp looks its functions up
     add_compile_options(-O3 -fopenmp)
     # add_compile_options reaches only targets declared after it, so the quesel_ocr library itself
     # builds without -fopenmp (ncnn brings its own OpenMP). perf_hint.cpp needs it to find the
@@ -171,9 +186,45 @@ if(NOT QUESEL_OCR_ANDROID)
     target_link_libraries(test_side_text PRIVATE quesel_ocr)
     target_include_directories(test_side_text PRIVATE src)
     add_test(NAME side_text COMMAND test_side_text)
+    add_executable(test_reading_order tests/test_reading_order.cpp)
+    target_link_libraries(test_reading_order PRIVATE quesel_ocr)
+    target_include_directories(test_reading_order PRIVATE src)
+    add_test(NAME reading_order COMMAND test_reading_order)
+    add_executable(test_span_reread tests/test_span_reread.cpp)
+    target_link_libraries(test_span_reread PRIVATE quesel_ocr)
+    target_include_directories(test_span_reread PRIVATE src)
+    add_test(NAME span_reread COMMAND test_span_reread)
+    add_executable(test_keep_rule tests/test_keep_rule.cpp)
+    target_link_libraries(test_keep_rule PRIVATE quesel_ocr)
+    target_include_directories(test_keep_rule PRIVATE src)
+    add_test(NAME keep_rule COMMAND test_keep_rule)
     add_executable(test_number_merge tests/test_number_merge.cpp)
     target_link_libraries(test_number_merge PRIVATE quesel_ocr)
     target_include_directories(test_number_merge PRIVATE src)
     add_test(NAME number_merge COMMAND test_number_merge)
+    add_executable(test_line_rules tests/test_line_rules.cpp)
+    target_link_libraries(test_line_rules PRIVATE quesel_ocr)
+    target_include_directories(test_line_rules PRIVATE src)
+    add_test(NAME line_rules COMMAND test_line_rules)
+    add_executable(test_lineseg tests/test_lineseg.cpp)
+    target_link_libraries(test_lineseg PRIVATE quesel_ocr)
+    target_include_directories(test_lineseg PRIVATE src)
+    add_test(NAME lineseg COMMAND test_lineseg)
+    add_executable(test_restack tests/test_restack.cpp)
+    target_link_libraries(test_restack PRIVATE quesel_ocr)
+    target_include_directories(test_restack PRIVATE src)
+    add_test(NAME restack COMMAND test_restack)
+    add_executable(test_ar_crop tests/test_ar_crop.cpp)
+    target_link_libraries(test_ar_crop PRIVATE quesel_ocr)
+    target_include_directories(test_ar_crop PRIVATE src)
+    add_test(NAME ar_crop COMMAND test_ar_crop)
     add_test(NAME resize_guard COMMAND test_resize_guard)
+    # Pages in 13 scripts through the whole engine: every line has to reach the reader for its script. Skipped without the models.
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        set(QUESEL_OCR_MODEL_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../models" CACHE PATH "models for the routing test")
+        add_test(NAME routing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/routing/run.py $<TARGET_FILE:quesel_ocr_cli> ${QUESEL_OCR_MODEL_ROOT})
+        add_test(NAME routing_best COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/routing/run.py $<TARGET_FILE:quesel_ocr_cli> ${QUESEL_OCR_MODEL_ROOT} ${CMAKE_CURRENT_SOURCE_DIR}/profiles/best.txt)
+        set_tests_properties(routing routing_best PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endif()
 endif()

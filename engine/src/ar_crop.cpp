@@ -1,5 +1,7 @@
 #include "ar_crop.h"
 
+#include "util.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -135,6 +137,20 @@ std::vector<DetBox> ar_merge_det_boxes(const std::vector<DetBox>& boxes, double 
             const float y0 = std::min(a.y0, b.y0), y1 = std::max(a.y1, b.y1);
             m.pts = {cv::Point2f(x0, y0), cv::Point2f(x1, y0), cv::Point2f(x1, y1),
                      cv::Point2f(x0, y1)};
+            // Tilted boxes: the smallest rectangle along their direction that holds both.
+            const float la = cur.pts[1].x - cur.pts[0].x + cur.pts[2].x - cur.pts[3].x, lb = nxt.pts[1].x - nxt.pts[0].x + nxt.pts[2].x - nxt.pts[3].x;
+            const float dir = (la * quad_angle_deg(cur.pts) + lb * quad_angle_deg(nxt.pts)) / std::max(1.f, la + lb);
+            if (la > 0.f && lb > 0.f && std::fabs(dir) >= 1.f && std::fabs(dir) < 45.f) {
+                const float t = dir * static_cast<float>(M_PI) / 180.f, c = std::cos(t), s = std::sin(t);
+                float u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f;
+                for (const std::array<cv::Point2f, 4>* q : {&static_cast<const DetBox&>(cur).pts, &nxt.pts})
+                    for (const cv::Point2f& p : *q) {
+                        const float u = c * p.x + s * p.y, v = c * p.y - s * p.x;
+                        u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
+                    }
+                const auto at = [&](float u, float v) { return cv::Point2f(c * u - s * v, s * u + c * v); };
+                m.pts = {at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)};
+            }
             m.score = std::min(cur.score, nxt.score);
             m.curved = false;
             m.group = -1;

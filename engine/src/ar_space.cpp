@@ -189,19 +189,11 @@ bool viterbi_run(const ArSpaceParams& p, Run* run) {
     // background, glyph size).  Centre it on the run's median boundary so the
     // lexicon decides between equally plausible boundaries; the reader margin
     // (lex_margin) then keeps the reader's own decision unless the words are
-    // clearly better.
+    // clearly better. When the reader gives no space evidence anywhere, the lexicon alone decides.
     std::vector<double> sorted_s = s_arr;
     std::sort(sorted_s.begin(), sorted_s.end());
     const double s_mid = sorted_s.empty() ? 0.0 : sorted_s[sorted_s.size() / 2];
     for (double& v : s_arr) v -= s_mid;
-    // Use the visual evidence relative to the line's typical boundary: when the
-    // reader gives no space evidence anywhere, the lexicon alone decides.
-    if (!s_arr.empty()) {
-        std::vector<double> sorted = s_arr;
-        std::sort(sorted.begin(), sorted.end());
-        const double med = sorted[sorted.size() / 2];
-        for (double& v : s_arr) v -= med;
-    }
     auto word_of = [&](size_t i, size_t j) {
         std::string w;
         for (size_t k = i; k < j; ++k) w += run->letters[k].text;

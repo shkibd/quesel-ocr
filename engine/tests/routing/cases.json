@@ -1,0 +1,292 @@
+{
+ "english": [
+  [
+   "ocr-latin|latd_rec|v6_tiny_rec",
+   "Settings and privacy"
+  ],
+  [
+   "ocr-latin|latd_rec|v6_tiny_rec",
+   "Your storage is almost full"
+  ],
+  [
+   "ocr-latin|latd_rec|v6_tiny_rec",
+   "Turn on notifications"
+  ],
+  [
+   "ocr-latin|latd_rec|v6_tiny_rec",
+   "Last backup: yesterday"
+  ],
+  [
+   "ocr-latin|latd_rec|v6_tiny_rec",
+   "Send feedback to support"
+  ]
+ ],
+ "russian": [
+  [
+   "cyrd_rec",
+   "Настройки и безопасность"
+  ],
+  [
+   "cyrd_rec",
+   "Память почти заполнена"
+  ],
+  [
+   "cyrd_rec",
+   "Включить уведомления"
+  ],
+  [
+   "cyrd_rec",
+   "Отправить сообщение"
+  ],
+  [
+   "cyrd_rec",
+   "Последнее обновление"
+  ]
+ ],
+ "greek": [
+  [
+   "ocr-greek",
+   "Ρυθμίσεις και ασφάλεια"
+  ],
+  [
+   "ocr-greek",
+   "Ο αποθηκευτικός χώρος"
+  ],
+  [
+   "ocr-greek",
+   "Ενεργοποίηση ειδοποιήσεων"
+  ],
+  [
+   "ocr-greek",
+   "Αποστολή μηνύματος"
+  ],
+  [
+   "ocr-greek",
+   "Τελευταία ενημέρωση"
+  ]
+ ],
+ "arabic": [
+  [
+   "ocr-arabic",
+   "الإعدادات والخصوصية"
+  ],
+  [
+   "ocr-arabic",
+   "مساحة التخزين ممتلئة"
+  ],
+  [
+   "ocr-arabic",
+   "تشغيل الإشعارات"
+  ],
+  [
+   "ocr-arabic",
+   "إرسال رسالة جديدة"
+  ],
+  [
+   "ocr-arabic",
+   "آخر نسخة احتياطية"
+  ]
+ ],
+ "persian": [
+  [
+   "arx113_rec",
+   "تنظیمات و حریم خصوصی"
+  ],
+  [
+   "arx113_rec",
+   "گزارش مشکل به پشتیبانی"
+  ],
+  [
+   "arx113_rec",
+   "پشتیبان گیری از گوشی"
+  ],
+  [
+   "arx113_rec",
+   "چگونه می توانم کمک کنم"
+  ],
+  [
+   "arx113_rec",
+   "پیام های خوانده نشده"
+  ]
+ ],
+ "sorani": [
+  [
+   "ckb28_rec",
+   "ڕێکخستنەکان و پاراستن"
+  ],
+  [
+   "ckb28_rec",
+   "هەواڵەکانی ئەمڕۆی کوردستان"
+  ],
+  [
+   "ckb28_rec",
+   "ناردنی نامەیەکی نوێ"
+  ],
+  [
+   "ckb28_rec",
+   "دوایین نوێکردنەوە"
+  ],
+  [
+   "ckb28_rec",
+   "چۆن دەتوانم یارمەتی بدەم"
+  ]
+ ],
+ "japanese": [
+  [
+   "v6_small_rec_fg",
+   "設定とプライバシー"
+  ],
+  [
+   "v6_small_rec_fg",
+   "ストレージの空き容量"
+  ],
+  [
+   "v6_small_rec_fg",
+   "通知をオンにする"
+  ],
+  [
+   "v6_small_rec_fg",
+   "新しいメッセージを送る"
+  ],
+  [
+   "v6_small_rec_fg",
+   "最後のバックアップは昨日です"
+  ]
+ ],
+ "chinese": [
+  [
+   "v6_tiny_rec",
+   "设置与隐私"
+  ],
+  [
+   "v6_tiny_rec",
+   "存储空间即将用完"
+  ],
+  [
+   "v6_tiny_rec",
+   "打开通知权限"
+  ],
+  [
+   "v6_tiny_rec",
+   "发送新的消息"
+  ],
+  [
+   "v6_tiny_rec",
+   "最近一次备份是昨天"
+  ]
+ ],
+ "korean": [
+  [
+   "ocr-korean",
+   "설정 및 개인정보 보호"
+  ],
+  [
+   "ocr-korean",
+   "저장 공간이 부족합니다"
+  ],
+  [
+   "ocr-korean",
+   "알림을 켜세요"
+  ],
+  [
+   "ocr-korean",
+   "새 메시지 보내기"
+  ],
+  [
+   "ocr-korean",
+   "마지막 백업은 어제입니다"
+  ]
+ ],
+ "thai": [
+  [
+   "ocr-thai",
+   "การตั้งค่าและความเป็นส่วนตัว"
+  ],
+  [
+   "ocr-thai",
+   "พื้นที่จัดเก็บใกล้เต็มแล้ว"
+  ],
+  [
+   "ocr-thai",
+   "เปิดการแจ้งเตือน"
+  ],
+  [
+   "ocr-thai",
+   "ส่งข้อความใหม่"
+  ],
+  [
+   "ocr-thai",
+   "สำรองข้อมูลล่าสุดเมื่อวานนี้"
+  ]
+ ],
+ "hebrew": [
+  [
+   "hebrew",
+   "הגדרות ופרטיות"
+  ],
+  [
+   "hebrew",
+   "שטח האחסון כמעט מלא"
+  ],
+  [
+   "hebrew",
+   "הפעלת התראות"
+  ],
+  [
+   "hebrew",
+   "שליחת הודעה חדשה"
+  ],
+  [
+   "hebrew",
+   "הגיבוי האחרון היה אתמול"
+  ]
+ ],
+ "vietnamese": [
+  [
+   "",
+   "Cài đặt và quyền riêng tư"
+  ],
+  [
+   "",
+   "Bộ nhớ sắp đầy rồi"
+  ],
+  [
+   "",
+   "Bật thông báo ứng dụng"
+  ],
+  [
+   "",
+   "Gửi tin nhắn mới cho bạn bè"
+  ],
+  [
+   "",
+   "Bản sao lưu gần nhất là hôm qua"
+  ]
+ ],
+ "mixed": [
+  [
+   "ocr-latin|latd_rec|v6_tiny_rec",
+   "Choose your language"
+  ],
+  [
+   "cyrd_rec",
+   "Выберите язык интерфейса"
+  ],
+  [
+   "v6_small_rec_fg",
+   "表示言語をえらんでください"
+  ],
+  [
+   "ocr-korean",
+   "언어를 선택하세요"
+  ],
+  [
+   "ocr-arabic",
+   "اختر لغتك المفضلة"
+  ],
+  [
+   "ocr-latin|latd_rec|v6_tiny_rec",
+   "Continue in English"
+  ]
+ ]
+}

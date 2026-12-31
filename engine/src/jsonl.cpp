@@ -17,6 +17,8 @@ void append_number(std::string& s, double v, int decimals) {
     s += buf;
 }
 
+long whole(float v) { return std::isfinite(v) ? std::lround(static_cast<double>(v)) : 0; }
+
 }  // namespace
 
 std::string record_json(const std::string& image, int width, int height,
@@ -88,9 +90,9 @@ std::string record_json(const std::string& image, int width, int height,
         for (int j = 0; j < 4; ++j) {
             if (j) s += ',';
             s += '[';
-            s += std::to_string(static_cast<long>(line.points[j].x));
+            s += std::to_string(whole(line.points[j].x));
             s += ',';
-            s += std::to_string(static_cast<long>(line.points[j].y));
+            s += std::to_string(whole(line.points[j].y));
             s += ']';
         }
         s += "],\"confidence\":";

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "cpu_layout.h"
 #include "recognizer.h"
 #include "util.h"
 
@@ -80,7 +82,10 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 const std::string v = value(flag);
                 char* end = nullptr;
                 const double d = std::strtod(v.c_str(), &end);
-                if (!end || *end != '\0') bad(flag);
+                if (!end || end == v.c_str() || *end != '\0' || !std::isfinite(d)) {
+                    bad(flag);
+                    return 0.0;
+                }
                 return d;
             };
             auto int_arg = [&](const std::string& v, const std::string& flag) -> int {
@@ -156,18 +161,10 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 if (v < -1) bad(a);
                 opts->rec_omp_blocktime = v;
             } else if (a == "--cls-pool") {
-                const int v = int_arg(value("--cls-pool"), a);
-                if (v < -1 || v > 2) bad(a);
-                opts->cls_pool = v;
+                int_arg(value("--cls-pool"), a);  // older option files; no effect since the batch scheduler was removed
             } else if (a == "--sched") {
                 const std::string v = value("--sched");
-                if (v == "legacy") {
-                    opts->sched_legacy = true;
-                } else if (v == "new" || v == "chain" || v == "default") {
-                    opts->sched_legacy = false;
-                } else {
-                    err = "--sched must be new or legacy";
-                }
+                if (v != "new" && v != "chain" && v != "default") err = "--sched: only \"new\" is left";
             } else if (a == "--fp16") {
                 opts->fp16 = int_arg(value("--fp16"), a) != 0;
             } else if (a == "--vulkan-det") {
@@ -182,6 +179,8 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 opts->min_conf_short = dbl("--min-conf-short");
             } else if (a == "--min-conf-routed") {
                 opts->min_conf_routed = dbl("--min-conf-routed");
+            } else if (a == "--drop-icon-text") {
+                opts->icon_text = int_arg(value("--drop-icon-text"), a) != 0;
             } else if (a == "--min-conf-alphabet") {
                 opts->min_conf_alphabet = dbl("--min-conf-alphabet");
             } else if (a == "--join-tilted") {
@@ -287,6 +286,8 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
             } else if (a == "--screen-ink-ratio") {
                 opts->det_ink_ratio = dbl("--screen-ink-ratio");
                 if (opts->det_ink_ratio <= 0.0) bad(a);
+            } else if (a == "--screen-ink-prob") {
+                opts->det_ink_prob = dbl("--screen-ink-prob");
             } else if (a == "--screen-block-photo") {
                 opts->det_block_photo = int_arg(value("--screen-block-photo"), a) != 0;
             } else if (a == "--det-collapse-tol") {
@@ -424,6 +425,20 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 const double d = dbl("--det-curved-rescue");
                 if (d < 0.0 || d > 1.0) bad(a);
                 opts->det_curved_rescue = d;
+            } else if (a == "--rec-tight") {
+                opts->rec_tight = int_arg(value("--rec-tight"), a) != 0;
+            } else if (a == "--keep-rule") {
+                const double d = dbl("--keep-rule");
+                if (d < 0.0 || d > 1.0) bad(a);
+                opts->keep_rule = d;
+            } else if (a == "--reading-order") {
+                opts->reading_order = int_arg(value("--reading-order"), a) != 0;
+            } else if (a == "--cascade-span") {
+                opts->cascade_span = dbl("--cascade-span");
+                if (opts->cascade_span < 0.0 || opts->cascade_span > 1.0) bad(a);
+            } else if (a == "--det-digits") {
+                opts->det_digits = int_arg(value("--det-digits"), a);
+                if (opts->det_digits < 0) bad(a);
             } else if (a == "--det-curved-dual") {
                 opts->det_curved_dual = int_arg(value("--det-curved-dual"), a) != 0;
             } else if (a == "--cascade-rec") {
@@ -645,7 +660,7 @@ std::string parse_args(const std::vector<std::string>& args, const std::string& 
                 if (d < 0.0 || d > 1.0) bad(a);
                 opts->route_keep_conf = d;
             } else if (a == "--top2-page-evidence") {
-                opts->top2_page_evidence = value("--top2-page-evidence") != "0";
+                opts->top2_page_evidence = int_arg(value("--top2-page-evidence"), a) != 0;
             } else if (a == "--new-script-base-veto") {
                 const double d = dbl("--new-script-base-veto");
                 if (d < 0.0 || d > 1.0) bad(a);
@@ -885,7 +900,7 @@ std::string load_profile(const std::string& profile_path, const std::string& mod
             if (c == '\n') comment = false;
             continue;
         }
-        if (c == '#') {
+        if (c == '#' && cur.empty()) {  // a # inside a name belongs to the name
             comment = true;
         } else if (std::isspace(static_cast<unsigned char>(c))) {
             if (!cur.empty()) {
@@ -903,18 +918,7 @@ std::string load_profile(const std::string& profile_path, const std::string& mod
 }
 
 std::string apply_device_defaults(Options* opts) {
-    std::vector<long> caps;
-    for (int i = 0; i < 256; ++i) {
-        const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/";
-        if (!std::filesystem::exists(base)) break;
-        long cap = 0;
-        std::ifstream f(base + "cpu_capacity");
-        if (!(f >> cap) || cap <= 0) {
-            std::ifstream g(base + "cpufreq/cpuinfo_max_freq");
-            if (!(g >> cap) || cap <= 0) cap = 0;
-        }
-        caps.push_back(cap);
-    }
+    const std::vector<long> caps = cpu_capacities();
     long mx = 0, mn = 0;
     bool any = false;
     for (long c : caps) {
@@ -933,10 +937,7 @@ std::string apply_device_defaults(Options* opts) {
     }
     const double ratio = static_cast<double>(mn) / static_cast<double>(mx);
     if (ratio < 0.5) {
-        int big = 0;
-        for (long c : caps)
-            if (c >= mx / 2) ++big;
-        big = std::max(1, big);
+        const int big = std::max(1, static_cast<int>(big_cores_of(caps).size()));
         opts->rec_workers = big;
         opts->threads = std::min(4, big);
         opts->big_cores = true;

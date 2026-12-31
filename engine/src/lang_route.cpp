@@ -50,16 +50,24 @@ std::string encode(const std::u32string& s) {
 
 bool is_latin(uint32_t c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-           (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7) || (c >= 0x1E00 && c <= 0x1EFF);
+           (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7) || c == 0x259 || (c >= 0x1E00 && c <= 0x1EFF);
 }
 bool is_cyrillic(uint32_t c) { return c >= 0x400 && c <= 0x52F; }
 
 uint32_t lower(uint32_t c) {
     if (c >= 'A' && c <= 'Z') return c + 32;
     if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return c + 32;
+    switch (c) {
+        case 0x130: return 'i';    // Turkish and Azerbaijani capital i with dot
+        case 0x178: return 0xFF;
+        case 0x18F: return 0x259;  // Azerbaijani schwa
+        case 0x1E9E: return 0xDF;
+        default: break;
+    }
     if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c | 1u;
     if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1u) ? c + 1 : c;
     if (c == 0x1A0 || c == 0x1AF) return c + 1;
+    if (c >= 0x218 && c <= 0x21B) return c | 1u;  // Romanian s and t with comma
     if (c >= 0x1E00 && c <= 0x1EFF) return c | 1u;
     if (c >= 0x400 && c <= 0x40F) return c + 80;
     if (c >= 0x410 && c <= 0x42F) return c + 32;
@@ -188,6 +196,15 @@ bool LangRoute::has_script_word(int lang, const std::string& text) const {
     return !script_words(text, langs_[static_cast<size_t>(lang)].script).empty();
 }
 
+double LangRoute::distance(const std::string& a, const std::string& b) const {
+    const auto plain = [&](const std::string& t) {
+        std::u32string w = fold(decode(t));
+        w.erase(std::remove(w.begin(), w.end(), U' '), w.end());
+        return w;
+    };
+    return word_cost(plain(a), plain(b));
+}
+
 int LangRoute::merge(int lang, const RecOutcome& base, const RecOutcome& alt,
                      RecOutcome* out) const {
     const Lang& l = langs_[static_cast<size_t>(lang)];
@@ -218,16 +235,19 @@ int LangRoute::merge(int lang, const RecOutcome& base, const RecOutcome& alt,
     const size_t n = x.size(), m = y.size();
     constexpr double kGap = 0.6;
     std::vector<std::vector<double>> d(n + 1, std::vector<double>(m + 1, 0.0)), c = d;
+    std::vector<std::vector<char>> step(n + 1, std::vector<char>(m + 1, 0));  // 0 = a pair, 1 = word of base alone, 2 = word of alt alone
     for (size_t i = 1; i <= n; ++i) d[i][0] = kGap * static_cast<double>(i);
     for (size_t j = 1; j <= m; ++j) d[0][j] = kGap * static_cast<double>(j);
     for (size_t i = 1; i <= n; ++i)
         for (size_t j = 1; j <= m; ++j) {
             c[i][j] = word_cost(x[i - 1].folded, y[j - 1].folded);
-            d[i][j] = std::min({d[i - 1][j] + kGap, d[i][j - 1] + kGap, d[i - 1][j - 1] + c[i][j]});
+            const double pair_cost = d[i - 1][j - 1] + c[i][j], skip_x = d[i - 1][j] + kGap, skip_y = d[i][j - 1] + kGap;
+            d[i][j] = std::min({pair_cost, skip_x, skip_y});
+            step[i][j] = pair_cost <= d[i][j] ? 0 : skip_x <= d[i][j] ? 1 : 2;
         }
     std::vector<int> pair(n, -1);
     for (size_t i = n, j = m; i > 0 && j > 0;) {
-        if (d[i][j] == d[i - 1][j - 1] + c[i][j]) {
+        if (step[i][j] == 0) {
             const std::u32string& w = y[j - 1].text;
             bool lacks = false;
             for (char32_t ch : w) lacks = lacks || l.letters.count(lower(static_cast<uint32_t>(ch)));
@@ -235,7 +255,7 @@ int LangRoute::merge(int lang, const RecOutcome& base, const RecOutcome& alt,
                 pair[i - 1] = static_cast<int>(j - 1);
             --i;
             --j;
-        } else if (d[i][j] == d[i - 1][j] + kGap) {
+        } else if (step[i][j] == 1) {
             --i;
         } else {
             --j;
